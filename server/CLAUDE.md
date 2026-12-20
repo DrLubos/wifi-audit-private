@@ -68,7 +68,10 @@ Conventions for the stack:
   schema 16, 2026-10-18, one `refresh_runs` row per step - the
   refresh-duration series of `evaluation/pipeline/`; since schema 21 the
   mark a refresh has taken waits in `ingest_state.taken_from` until that
-  refresh is done, so a refresher that dies with it loses no window),
+  refresh is done, so a refresher that dies with it loses no window; since
+  schema 22, 2026-12-20, `refresh_ap_baselines()` reads one histogram per AP
+  instead of sorting the history - ~3 min, no temporary files, the same
+  numbers; a failing baseline waits an hour and never holds the rollups),
   ingest tokens via
   `ops/sensor_token.sh` only. The box serves HTTPS as
   `34-42-184-97.sslip.io` (Let's Encrypt, HSTS) - the uploader depends on

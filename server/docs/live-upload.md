@@ -1095,3 +1095,33 @@ a backup copied to the Mac (`wifi_audit-20261018T155827Z.dump`, sha256 equal);
 refresher records from 16:36:40; `evaluation/pipeline/export.sh` reads it
 (the container log only before that).
 
+**2026-12-20, schema 22 (the baselines, after the full disk):** the api answered
+503 on and off and the uploader timed out (the Pi queued 31 polls, 0 lost,
+all merged afterwards). Cause: the box's disk was 100 % full. Two things had
+filled it - the developer's `twitch-drops-miner` container (PyInstaller
+unpacks the app into `/tmp/_MEI...` at every start and never removes it: 173
+copies of 54 MB = 9.4 GB in its writable layer; fixed in `~/tdm/docker-compose.yml`
+with `tmpfs: /tmp:exec,size=150m` - `exec` is needed, the default tmpfs is
+`noexec` and the app does not start) and the nightly `refresh_ap_baselines()`,
+which sorted every reading of every AP twice (2,560-2,983 s a night, growing
+with the history, gigabytes of temporary files). Without space it died, and
+the refresher retried the whole round every 30 s for hours (no rollup behind
+it, 503s). Schema 22 (`ops/migrate_schema22.sh`): the statistics come from
+one pass into three small hash aggregates (`GROUPING SETS`: AP x reading,
+AP x day, AP) - RSSI is a whole number of dBm, so median, p5/p95 and MAD are
+exact from the counts (`hist_percentile_cont()` follows `percentile_cont`'s own
+rule). Same numbers: `tests/sql/baseline_hist_test.sql` (random data with
+ties, floors, local days, upsert, window) and, on the scratch copy of the
+2026-12-20 dump, 127 APs over a 14-day window with 0 differences (median, p5,
+p95, counts, window; mean/sd/robust sd differences 0). Cost on the scratch
+copy of the live data (box busy): whole history, 14.9 M rows, **196 s and no
+temporary file** (the sorting form: ~2,600 s; the first histogram form,
+grouped by AP, day and reading, spilled 821 MB and was stopped after 11 min).
+The refresher (`app/refresher.py`) now logs a failing baseline, records it in
+`refresh_runs` (ok = false), waits an hour for the next try and goes on with
+the rollups. Rollout: backup `wifi_audit-20261220T173009Z.dump` copied to the
+Mac (sha256 equal), `migrate_schema22.sh` 17:53:38-17:53:52 UTC, 14 fixture
+tests PASS, refresher swapped 17:56 between two rounds. Lessons: restoring a
+dump into the scratch database on the box took 52 min and its measurements
+slowed the live rollups to 740-1,035 s a round (the uploader was unaffected) -
+do it at night; `NOTIFY_*` is empty in `.env`, so nothing mailed the full disk.
