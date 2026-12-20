@@ -170,6 +170,8 @@ BEGIN
   -- 3. again (an upsert over the existing rows), then a window that cuts the first day off:
   -- A8 keeps ~170 readings there (below 200), so its statistics are cleared
   PERFORM compare_with_reference(NULL, NULL, 5, 'second call');
+  -- one transaction: now() is constant, so the clearing step (computed_at < now()) needs the earlier rows in the past
+  UPDATE ap_baselines SET computed_at = now() - interval '1 day';
   PERFORM compare_with_reference('2026-10-01 22:00+00', '2026-10-04 00:00+00', 4, 'window');
   RAISE NOTICE 'baseline_hist: PASS (hist_percentile_cont equals percentile_cont; refresh_ap_baselines equals the sorting reference: whole history, upsert, window)';
 END $$;
