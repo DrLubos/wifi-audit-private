@@ -87,7 +87,7 @@ SELECT 1, t, 'A' || k,
          ELSE -65 - floor(random() * 6)
        END::smallint,
        CASE WHEN k = 4 AND random() < 0.1 THEN true ELSE false END
-FROM generate_series(1, 4) k
+FROM unnest(ARRAY[1, 2, 3, 4, 8]) k
 CROSS JOIN generate_series(timestamptz '2026-10-01 00:30+00', timestamptz '2026-10-03 23:30+00', interval '9 minutes') t
 WHERE (k <> 8 OR extract(minute FROM t)::int % 2 = 0);
 INSERT INTO observations (sensor_id, ts, device_key, rssi, rssi_floor)
