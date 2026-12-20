@@ -46,6 +46,8 @@ MIGRATION20 = open(os.path.join(HERE, "..", "ops", "migrate_schema20.sql"), enco
 ROLLBACK20 = open(os.path.join(HERE, "..", "ops", "rollback_schema20.sql"), encoding="utf-8").read()
 MIGRATION21 = open(os.path.join(HERE, "..", "ops", "migrate_schema21.sql"), encoding="utf-8").read()
 ROLLBACK21 = open(os.path.join(HERE, "..", "ops", "rollback_schema21.sql"), encoding="utf-8").read()
+MIGRATION22 = open(os.path.join(HERE, "..", "ops", "migrate_schema22.sql"), encoding="utf-8").read()
+ROLLBACK22 = open(os.path.join(HERE, "..", "ops", "rollback_schema22.sql"), encoding="utf-8").read()
 SCHEMA20_TABLES = ("sensor_discard_windows", "sensor_discarded_batches")
 SCHEMA20_FUNCTIONS = ("discard_active", "discard_intervals", "sensor_excluded", "discarded_seqs", "ingest_resume",
                       "discard_close", "discard_close_expired", "discard_start", "discard_stop")
@@ -128,12 +130,13 @@ class SchemaFiles(unittest.TestCase):
     def test_version(self):
         def version(sql):
             return re.search(r"VALUES \('schema_version', '(\d+)'\)", sql).group(1)
-        self.assertEqual((version(SCHEMA), version(MIGRATION21), version(MIGRATION20), version(MIGRATION19),
+        self.assertEqual((version(SCHEMA), version(MIGRATION22), version(MIGRATION21), version(MIGRATION20), version(MIGRATION19),
                           version(MIGRATION18),
                           version(MIGRATION17), version(MIGRATION16), version(MIGRATION15), version(MIGRATION14),
                           version(MIGRATION13), version(MIGRATION12), version(MIGRATION11), version(MIGRATION10),
                           version(MIGRATION9), version(MIGRATION8), version(MIGRATION)),
-                         ("21", "21", "20", "19", "18", "17", "16", "15", "14", "13", "12", "11", "10", "9", "8", "7"))
+                         ("22", "22", "21", "20", "19", "18", "17", "16", "15", "14", "13", "12", "11", "10", "9", "8", "7"))
+        self.assertEqual(version(ROLLBACK22), "21")
         self.assertEqual(version(ROLLBACK21), "20")
         self.assertEqual(version(ROLLBACK20), "19")
         self.assertEqual(version(ROLLBACK14), "13")
@@ -465,3 +468,41 @@ class Schema21(unittest.TestCase):
         # every writer of the mark names its columns, so the new ones never shift a value
         for name, sql in (("schema.sql", SCHEMA), ("migrate_schema20.sql", MIGRATION20)):
             self.assertIn("INSERT INTO ingest_state AS i (sensor_id, dirty_from, dirty_since, dirty_at)", sql, name)
+
+
+class Schema22(unittest.TestCase):
+    """refresh_ap_baselines() reads from a histogram: the migration carries the
+    two functions schema.sql defines, the rollback brings the sorting form back
+    and drops the helper, and nothing in the migration touches a table."""
+
+    def test_functions_in_schema_equal_the_migration(self):
+        for name in ("hist_percentile_cont", "refresh_ap_baselines"):
+            self.assertIsNotNone(function(SCHEMA, name), name)
+            self.assertEqual(function(MIGRATION22, name), function(SCHEMA, name), name)
+
+    def test_migration_changes_only_the_two_functions_and_the_version(self):
+        code = re.sub(r"--[^\n]*", "", MIGRATION22).replace("DO UPDATE SET value", "")
+        self.assertEqual(sorted(re.findall(r"\b(CREATE OR REPLACE FUNCTION \w+|DROP|ALTER|DELETE|TRUNCATE)\b", code)),
+                         ["CREATE OR REPLACE FUNCTION hist_percentile_cont",
+                          "CREATE OR REPLACE FUNCTION refresh_ap_baselines"])
+
+    def test_the_new_function_does_not_sort_readings(self):
+        body = function(SCHEMA, "refresh_ap_baselines")
+        self.assertNotIn("percentile_cont", body.replace("hist_percentile_cont", ""))
+        self.assertIn("hist_percentile_cont(0.5", body)
+
+    def test_rollback_restores_the_sorting_form_and_drops_the_helper(self):
+        old = function(ROLLBACK22, "refresh_ap_baselines")
+        self.assertIsNotNone(old)
+        self.assertIn("percentile_cont(0.5)  WITHIN GROUP (ORDER BY rssi)", old)
+        self.assertNotIn("hist_percentile_cont", old)
+        self.assertIn("DROP FUNCTION hist_percentile_cont(double precision, double precision[], bigint[])", ROLLBACK22)
+        self.assertLess(ROLLBACK22.index("CREATE OR REPLACE FUNCTION refresh_ap_baselines"),
+                        ROLLBACK22.index("DROP FUNCTION hist_percentile_cont"))
+
+    def test_the_fixture_test_exists_and_the_migration_script_runs_it(self):
+        fixture = open(os.path.join(HERE, "sql", "baseline_hist_test.sql"), encoding="utf-8").read()
+        self.assertIn("baseline_hist: PASS", fixture)
+        self.assertIn("hist_percentile_cont", fixture)
+        script = open(os.path.join(HERE, "..", "ops", "migrate_schema22.sh"), encoding="utf-8").read()
+        self.assertIn("tests/sql/*_test.sql", script)

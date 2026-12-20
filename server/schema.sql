@@ -117,7 +117,11 @@ CREATE TABLE IF NOT EXISTS schema_meta (
 --    that dies in the middle of a refresh (the stack restarted, the box
 --    rebooted) no longer loses the window it was refreshing
 --    (ops/migrate_schema21.sh)
-INSERT INTO schema_meta (key, value) VALUES ('schema_version', '21')
+-- 22: refresh_ap_baselines() computes the same baselines from one histogram
+--    per AP (hist_percentile_cont()) instead of sorting the whole history
+--    twice: ~50 min and gigabytes of temporary files before, the box ran out
+--    of disk and 503'd the api (ops/migrate_schema22.sh)
+INSERT INTO schema_meta (key, value) VALUES ('schema_version', '22')
   ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value;
 
 -- --- accounts and sensors ------------------------------------------------------------
@@ -1330,6 +1334,46 @@ $$;
 -- until the new hardware has enough readings (evil_twin (b) waits too).
 -- A trusted row keeps its ssid/crypt (the operator-approved identity); only
 -- the statistics are refreshed. Returns the number of rows upserted.
+-- percentile_cont(p) over a histogram: vals ascending, cnts the number of readings of
+-- each value (schema 22). The very rule of PostgreSQL's percentile_cont: row
+-- index p*(n-1) (0-based), linear between the two rows around it, so on the
+-- same readings it returns the same number. refresh_ap_baselines() builds one
+-- histogram per AP in a single pass instead of sorting every reading.
+CREATE OR REPLACE FUNCTION hist_percentile_cont(p double precision, vals double precision[], cnts bigint[])
+RETURNS double precision
+LANGUAGE plpgsql IMMUTABLE PARALLEL SAFE AS $$
+DECLARE
+  n     bigint := 0;
+  c     bigint;
+  cum   bigint := 0;
+  rnk   double precision;
+  lo    bigint;
+  hi    bigint;
+  v_lo  double precision;
+  v_hi  double precision;
+  got   boolean := false;
+BEGIN
+  FOREACH c IN ARRAY cnts LOOP n := n + c; END LOOP;
+  IF n = 0 THEN RETURN NULL; END IF;
+  rnk := p * (n - 1);
+  lo := floor(rnk)::bigint;
+  hi := ceil(rnk)::bigint;
+  FOR i IN 1 .. array_length(vals, 1) LOOP
+    cum := cum + cnts[i];
+    IF NOT got AND cum > lo THEN v_lo := vals[i]; got := true; END IF;
+    IF cum > hi THEN v_hi := vals[i]; EXIT; END IF;
+  END LOOP;
+  IF lo = hi THEN RETURN v_lo; END IF;
+  RETURN v_lo + (rnk - lo) * (v_hi - v_lo);
+END
+$$;
+
+-- Since schema 22 the statistics come from one histogram per AP (reading value
+-- -> count), not from sorting every reading: RSSI is a whole number of dBm, so
+-- the median, the 5th/95th percentile and the MAD are exact from the counts
+-- (hist_percentile_cont()) and the numbers are the same as before. The old
+-- form sorted the AP's whole history twice (about 50 min and gigabytes of
+-- temporary files on the box by December 2026).
 CREATE OR REPLACE FUNCTION refresh_ap_baselines(
     p_sensor_id integer,
     p_min_obs   integer     DEFAULT 200,
@@ -1350,10 +1394,16 @@ BEGIN
   -- the hardware period of the window's end (p_until is exclusive)
   v_hw := hardware_period(p_sensor_id, coalesce(p_until - interval '1 microsecond', 'infinity'));
 
-  WITH obs AS (
-    SELECT o.device_key, o.ts, rssi_valid(o.rssi) AS rssi,
-           rssi_is_floor(o.rssi, o.rssi_floor) AS is_floor,
-           (o.ts AT TIME ZONE v_tz)::date AS obs_day
+  WITH g AS (
+    -- the only pass over observations: one row per AP, local day and valid
+    -- reading (NULL = floor or no reading); floors are counted, never averaged
+    SELECT o.device_key,
+           (o.ts AT TIME ZONE v_tz)::date                  AS obs_day,
+           rssi_valid(o.rssi)                              AS rssi,
+           count(*)::bigint                                AS c,
+           count(*) FILTER (WHERE rssi_is_floor(o.rssi, o.rssi_floor))::bigint AS fl,
+           min(o.ts)                                       AS t0,
+           max(o.ts)                                       AS t1
     FROM observations o
     JOIN devices d ON d.sensor_id = o.sensor_id AND d.device_key = o.device_key
     WHERE o.sensor_id = p_sensor_id
@@ -1362,30 +1412,50 @@ BEGIN
       AND (p_from  IS NULL OR o.ts >= p_from)
       AND (p_until IS NULL OR o.ts <  p_until)
       AND o.ts >= lower(v_hw) AND o.ts < upper(v_hw)
-  ), stats AS (
-    -- statistics over valid readings only; floors are counted, never averaged
+    GROUP BY o.device_key, (o.ts AT TIME ZONE v_tz)::date, rssi_valid(o.rssi)
+  ), h AS (
+    -- the histogram of one AP: valid reading -> count
+    SELECT device_key, rssi, sum(c)::bigint AS c
+    FROM g WHERE rssi IS NOT NULL
+    GROUP BY device_key, rssi
+  ), per_ap AS (
     SELECT device_key,
-           count(rssi)::integer                                  AS n_obs,
-           count(*) FILTER (WHERE is_floor)::integer             AS n_floor,
-           count(DISTINCT obs_day) FILTER (WHERE rssi IS NOT NULL)::integer AS n_days,
-           percentile_cont(0.5)  WITHIN GROUP (ORDER BY rssi)    AS med,
-           avg(rssi)                                             AS mean,
-           stddev_pop(rssi)                                      AS sd,
-           percentile_cont(0.05) WITHIN GROUP (ORDER BY rssi)    AS p5,
-           percentile_cont(0.95) WITHIN GROUP (ORDER BY rssi)    AS p95,
-           min(ts) FILTER (WHERE rssi IS NOT NULL)               AS w_start,
-           max(ts) FILTER (WHERE rssi IS NOT NULL)               AS w_end
-    FROM obs
+           sum(c)::integer                                   AS n_obs,
+           sum(rssi::numeric * c)                            AS s1,
+           sum(rssi::numeric * rssi * c)                     AS s2,
+           array_agg(rssi::double precision ORDER BY rssi)   AS vals,
+           array_agg(c ORDER BY rssi)                        AS cnts
+    FROM h GROUP BY device_key
+  ), days AS (
+    SELECT device_key,
+           count(DISTINCT obs_day)::integer AS n_days,
+           min(t0)                          AS w_start,
+           max(t1)                          AS w_end
+    FROM g WHERE rssi IS NOT NULL
     GROUP BY device_key
-    HAVING count(rssi) >= p_min_obs
-       AND count(DISTINCT obs_day) FILTER (WHERE rssi IS NOT NULL) >= p_min_days
+  ), floors AS (
+    SELECT device_key, sum(fl)::integer AS n_floor FROM g GROUP BY device_key
+  ), stats AS (
+    SELECT p.device_key, p.n_obs, f.n_floor, dy.n_days, dy.w_start, dy.w_end,
+           hist_percentile_cont(0.5,  p.vals, p.cnts)        AS med,
+           p.s1 / p.n_obs                                    AS mean,
+           sqrt(greatest((p.s2 - p.s1 * p.s1 / p.n_obs) / p.n_obs, 0))::double precision AS sd,
+           hist_percentile_cont(0.05, p.vals, p.cnts)        AS p5,
+           hist_percentile_cont(0.95, p.vals, p.cnts)        AS p95,
+           p.vals, p.cnts
+    FROM per_ap p
+    JOIN days dy ON dy.device_key = p.device_key
+    JOIN floors f ON f.device_key = p.device_key
+    WHERE p.n_obs >= p_min_obs AND dy.n_days >= p_min_days
   ), mad AS (
-    SELECT o.device_key,
-           percentile_cont(0.5) WITHIN GROUP (ORDER BY abs(o.rssi - s.med)) AS mad
-    FROM obs o
-    JOIN stats s ON s.device_key = o.device_key
-    WHERE o.rssi IS NOT NULL
-    GROUP BY o.device_key
+    -- the median absolute deviation, again from the counts: the deviations of
+    -- the distinct values from the median, weighted by how often each occurs
+    SELECT s.device_key, hist_percentile_cont(0.5, a.devs, a.cs) AS mad
+    FROM stats s
+    CROSS JOIN LATERAL (
+      SELECT array_agg(abs(u.v - s.med) ORDER BY abs(u.v - s.med), u.v) AS devs,
+             array_agg(u.c               ORDER BY abs(u.v - s.med), u.v) AS cs
+      FROM unnest(s.vals, s.cnts) AS u(v, c)) a
   )
   INSERT INTO ap_baselines (
       sensor_id, device_key, bssid, ssid, crypt,
