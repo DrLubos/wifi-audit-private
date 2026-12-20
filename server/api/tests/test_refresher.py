@@ -224,6 +224,86 @@ class Recording(unittest.TestCase):
                                       "error": None}])
 
 
+class BaselineConn(FakeConn):
+    """FakeConn that also answers the nightly baseline: the sensors query and
+    refresh_ap_baselines(), which raises a statement error (the connection
+    stays open) while `baseline_error` is set."""
+
+    def __init__(self, *a, **kw):
+        super().__init__(*a, **kw)
+        self.baseline_error, self.baseline_calls = None, 0
+
+    def execute(self, sql, params=(), prepare=None):
+        if "FROM sensors s JOIN accounts a" in sql and "last_run" in sql:
+            return Result([{"id": 1, "name": "pi-test", "tz": "Europe/Bratislava", "last_run": None}])
+        if sql.startswith("SELECT refresh_ap_baselines"):
+            self.baseline_calls += 1
+            if self.baseline_error:
+                raise self.baseline_error
+            return Result([{"n": 202}])
+        return super().execute(sql, params, prepare)
+
+
+class Baselines(unittest.TestCase):
+    """The nightly baseline (step 4): once a local day; a statement that fails
+    (a full disk on 2026-12-20: gigabytes of temporary files, dead after
+    minutes, retried every 30 s for hours) is logged, recorded and left for an
+    hour - the rollups behind it go on every round."""
+
+    NOON = datetime(2026, 12, 20, 12, 0, tzinfo=timezone.utc)      # 13:00 in Bratislava, past 03:30
+
+    def setUp(self):
+        refresher._recording = True
+        refresher._baseline_retry_at.clear()
+        self._now, refresher.rs.utc_now = refresher.rs.utc_now, lambda: self.NOON
+
+    def tearDown(self):
+        refresher.rs.utc_now = self._now
+        refresher._baseline_retry_at.clear()
+
+    def test_it_runs_once_a_day_and_is_recorded(self):
+        conn, dates = BaselineConn({1: None}), {}
+        refresher.round_once(conn, dates)
+        refresher.round_once(conn, dates)
+        self.assertEqual(conn.baseline_calls, 1)
+        self.assertEqual(dates, {1: "2026-12-20"})
+        self.assertEqual([(r["step"], r["ok"], r["baselines"]) for r in conn.runs if r["step"] == "ap_baselines"],
+                         [("ap_baselines", True, 202)])
+
+    def test_a_failing_statement_does_not_stop_the_round_and_waits_an_hour(self):
+        conn, dates = BaselineConn({1: T1}), {}
+        conn.baseline_error = psycopg.Error("could not write to file \"base/pgsql_tmp/x\": No space left on device\nCONTEXT: ...")
+        refresher.round_once(conn, dates)                      # does not raise
+        self.assertEqual(conn.refreshed, [(1, T1)])           # the rollups of the same round were done
+        self.assertEqual(dates, {})                           # today is still due
+        failed = [r for r in conn.runs if r["step"] == "ap_baselines"]
+        self.assertEqual((len(failed), failed[0]["ok"]), (1, False))
+        self.assertIn("No space left on device", failed[0]["error"])
+        self.assertNotIn("CONTEXT", failed[0]["error"])       # the first line only
+        conn.marks[1] = T2
+        refresher.round_once(conn, dates)                      # the next round: no second try yet
+        self.assertEqual(conn.baseline_calls, 1)
+        self.assertEqual(conn.refreshed, [(1, T1), (1, T2)])
+        refresher._baseline_retry_at[1] = 0                    # the hour is over
+        conn.baseline_error = None
+        refresher.round_once(conn, dates)
+        self.assertEqual((conn.baseline_calls, dates), (2, {1: "2026-12-20"}))
+
+    def test_a_dead_connection_still_goes_to_the_main_loop(self):
+        conn = BaselineConn({1: None})
+        conn.baseline_error = psycopg.Error("server closed the connection unexpectedly")
+        orig = conn.execute
+
+        def die(sql, params=(), prepare=None):
+            if sql.startswith("SELECT refresh_ap_baselines"):
+                conn.closed = True
+            return orig(sql, params, prepare)
+        conn.execute = die
+        with self.assertRaises(psycopg.Error):
+            refresher.round_once(conn, {})
+        self.assertEqual(refresher._baseline_retry_at, {})
+
+
 class Detectors(unittest.TestCase):
     """Step 5: each detector its own process; only its summary lines are logged."""
 

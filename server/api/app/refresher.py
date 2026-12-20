@@ -68,12 +68,14 @@ log = logging.getLogger("refresher")
 INTERVAL_S = float(os.environ.get("REFRESH_INTERVAL_S", "60"))
 BASELINES = os.environ.get("REFRESH_BASELINES", "1").strip() not in ("0", "false", "no", "off")
 RETRY_S = 30
+BASELINE_RETRY_S = 3600     # a failed nightly baseline waits this long (it is a long statement)
 DETECTORS = [d.strip() for d in os.environ.get("REFRESH_DETECTORS", "deauth-flood,evil-twin").split(",") if d.strip()]
 DETECT_WINDOW_H = float(os.environ.get("DETECT_WINDOW_H", "48"))
 DETECT_TIMEOUT_S = 1800
 DETECT_DIR = os.environ.get("DETECT_DIR", "/app")       # holds detection/ (the compose mount)
 
 _stop = False
+_baseline_retry_at = {}     # sensor id -> time.monotonic() before which a failed baseline is not tried again
 _recording = True
 _expiry = True  # discard_close_expired() exists (schema 20)
 
@@ -249,8 +251,25 @@ def round_once(conn, baseline_dates):
             due, day = rs.baseline_due(rs.utc_now(), s["tz"], last)
             if not due:
                 continue
+            if time.monotonic() < _baseline_retry_at.get(s["id"], 0):
+                continue
             t, started = time.monotonic(), rs.utc_now()
-            n = conn.execute("SELECT refresh_ap_baselines(%s, 200, 2) AS n", (s["id"],), prepare=False).fetchone()["n"]
+            try:
+                n = conn.execute("SELECT refresh_ap_baselines(%s, 200, 2) AS n", (s["id"],),
+                                 prepare=False).fetchone()["n"]
+            except psycopg.Error as e:
+                if conn.closed:
+                    raise                       # a dead connection: the main loop reconnects
+                # a statement that fails (a full disk on 2026-12-20: it wrote gigabytes of temporary
+                # files, died and was retried every 30 s for hours, stopping every rollup behind it)
+                # must not hold the rollups: log it, wait an hour, the rollups go on
+                dur = time.monotonic() - t
+                _baseline_retry_at[s["id"]] = time.monotonic() + BASELINE_RETRY_S
+                msg = (str(e).strip().splitlines() or [type(e).__name__])[0][:300]
+                log.warning("refresh_ap_baselines sensor=%s day=%s failed after %.0f s: %s - next try in %d s",
+                            s["name"], day, dur, msg, BASELINE_RETRY_S)
+                record(conn, "ap_baselines", started, dur, s["id"], ok=False, error=msg)
+                continue
             baseline_dates[s["id"]] = day
             dur = time.monotonic() - t
             log.info("refresh_ap_baselines sensor=%s day=%s baselines=%s s=%.2f", s["name"], day, n, dur)
