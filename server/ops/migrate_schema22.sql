@@ -68,7 +68,7 @@ CREATE OR REPLACE FUNCTION refresh_ap_baselines(
     p_from      timestamptz DEFAULT NULL,
     p_until     timestamptz DEFAULT NULL)
 RETURNS integer
-LANGUAGE plpgsql AS $$
+LANGUAGE plpgsql SET work_mem = '32MB' AS $$
 DECLARE
   v_tz text;
   v_n  integer;
@@ -81,16 +81,11 @@ BEGIN
   -- the hardware period of the window's end (p_until is exclusive)
   v_hw := hardware_period(p_sensor_id, coalesce(p_until - interval '1 microsecond', 'infinity'));
 
-  WITH g AS (
-    -- the only pass over observations: one row per AP, local day and valid
-    -- reading (NULL = floor or no reading); floors are counted, never averaged
-    SELECT o.device_key,
-           (o.ts AT TIME ZONE v_tz)::date                  AS obs_day,
-           rssi_valid(o.rssi)                              AS rssi,
-           count(*)::bigint                                AS c,
-           count(*) FILTER (WHERE rssi_is_floor(o.rssi, o.rssi_floor))::bigint AS fl,
-           min(o.ts)                                       AS t0,
-           max(o.ts)                                       AS t1
+  WITH obs AS (
+    SELECT o.device_key, o.ts,
+           rssi_valid(o.rssi)                                AS rssi,
+           rssi_is_floor(o.rssi, o.rssi_floor)               AS is_floor,
+           (o.ts AT TIME ZONE v_tz)::date                    AS obs_day
     FROM observations o
     JOIN devices d ON d.sensor_id = o.sensor_id AND d.device_key = o.device_key
     WHERE o.sensor_id = p_sensor_id
@@ -99,12 +94,21 @@ BEGIN
       AND (p_from  IS NULL OR o.ts >= p_from)
       AND (p_until IS NULL OR o.ts <  p_until)
       AND o.ts >= lower(v_hw) AND o.ts < upper(v_hw)
-    GROUP BY o.device_key, (o.ts AT TIME ZONE v_tz)::date, rssi_valid(o.rssi)
-  ), h AS (
-    -- the histogram of one AP: valid reading -> count
-    SELECT device_key, rssi, sum(c)::bigint AS c
-    FROM g WHERE rssi IS NOT NULL
-    GROUP BY device_key, rssi
+  ), g AS (
+    -- the only pass over observations, feeding three small hash aggregates
+    -- (tens of thousands of groups, not one per AP, day and reading):
+    --   gid 1: per AP and valid reading   - the histogram (NULL = floor / no reading)
+    --   gid 2: per AP and local day       - the days with a valid reading
+    --   gid 3: per AP                     - the floors and the first / last valid reading
+    SELECT device_key, rssi, obs_day,
+           GROUPING(rssi, obs_day)                                          AS gid,
+           count(*)::bigint                                                 AS c,
+           count(rssi)::bigint                                              AS cv,
+           count(*) FILTER (WHERE is_floor)::bigint                         AS fl,
+           min(ts) FILTER (WHERE rssi IS NOT NULL)                          AS t0,
+           max(ts) FILTER (WHERE rssi IS NOT NULL)                          AS t1
+    FROM obs
+    GROUP BY GROUPING SETS ((device_key, rssi), (device_key, obs_day), (device_key))
   ), per_ap AS (
     SELECT device_key,
            sum(c)::integer                                   AS n_obs,
@@ -112,18 +116,17 @@ BEGIN
            sum(rssi::numeric * rssi * c)                     AS s2,
            array_agg(rssi::double precision ORDER BY rssi)   AS vals,
            array_agg(c ORDER BY rssi)                        AS cnts
-    FROM h GROUP BY device_key
-  ), days AS (
-    SELECT device_key,
-           count(DISTINCT obs_day)::integer AS n_days,
-           min(t0)                          AS w_start,
-           max(t1)                          AS w_end
-    FROM g WHERE rssi IS NOT NULL
+    FROM g WHERE gid = 1 AND rssi IS NOT NULL
     GROUP BY device_key
-  ), floors AS (
-    SELECT device_key, sum(fl)::integer AS n_floor FROM g GROUP BY device_key
+  ), days AS (
+    SELECT device_key, count(*)::integer AS n_days
+    FROM g WHERE gid = 2 AND cv > 0
+    GROUP BY device_key
+  ), whole AS (
+    SELECT device_key, fl::integer AS n_floor, t0 AS w_start, t1 AS w_end
+    FROM g WHERE gid = 3
   ), stats AS (
-    SELECT p.device_key, p.n_obs, f.n_floor, dy.n_days, dy.w_start, dy.w_end,
+    SELECT p.device_key, p.n_obs, w.n_floor, dy.n_days, w.w_start, w.w_end,
            hist_percentile_cont(0.5,  p.vals, p.cnts)        AS med,
            p.s1 / p.n_obs                                    AS mean,
            sqrt(greatest((p.s2 - p.s1 * p.s1 / p.n_obs) / p.n_obs, 0))::double precision AS sd,
@@ -132,7 +135,7 @@ BEGIN
            p.vals, p.cnts
     FROM per_ap p
     JOIN days dy ON dy.device_key = p.device_key
-    JOIN floors f ON f.device_key = p.device_key
+    JOIN whole w ON w.device_key  = p.device_key
     WHERE p.n_obs >= p_min_obs AND dy.n_days >= p_min_days
   ), mad AS (
     -- the median absolute deviation, again from the counts: the deviations of
