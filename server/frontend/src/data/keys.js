@@ -14,6 +14,7 @@ export const ep = {
   settingsNetworks: () => ["settings.networks", "/api/v2/settings/networks"],
   settingsClassification: () => ["settings.classification", "/api/v2/settings/classification"],
   settingsDetectors: () => ["settings.detectors", "/api/v2/settings/detectors"],
+  settingsNotifications: () => ["settings.notifications", "/api/v2/settings/notifications"],
   settingsSensors: () => ["settings.sensors", "/api/v2/settings/sensors"],
   sensorCoverage: (name, days = 14) => [["sensor.coverage", name, days],
     `/api/v2/sensors/${encodeURIComponent(name)}/coverage${qs({ days })}`],

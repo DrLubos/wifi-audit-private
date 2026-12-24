@@ -10,6 +10,7 @@ import "./styles/fonts.css";
 import "./styles/tokens.css";
 import "./styles/base.css";
 import "./styles/charts.css";
+import AuthGate from "./app/AuthGate.jsx";
 import Shell from "./app/Shell.jsx";
 import NotFound from "./app/NotFound.jsx";
 import Overview from "./pages/overview/Overview.jsx";
@@ -47,6 +48,8 @@ const router = createBrowserRouter([
 
 createRoot(document.getElementById("root")).render(
   <StrictMode>
-    <RouterProvider router={router} />
+    <AuthGate>
+      <RouterProvider router={router} />
+    </AuthGate>
   </StrictMode>,
 );

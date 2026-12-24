@@ -9,7 +9,7 @@
 // False positive with a required reason and an optional note, on every event
 // kind - one event, a group row (all its events) or a selection (the
 // checkboxes, bulk); a labelled event can be relabelled; the rule event
-// offers "Add to allowed BSSIDs". Writes need the write token (Settings).
+// offers "Add to allowed BSSIDs". Writes need a signed-in user.
 // Filter: sensor; page-local in the URL: status (none = Open, "all"), type,
 // severity, managed, q, the cursor (before / after + p, the page number), id
 // (the open event - the links of the Overview and Networks; shown on its own
@@ -23,7 +23,7 @@ import ErrorBox from "../../components/ErrorBox.jsx";
 import Skeleton from "../../components/Skeleton.jsx";
 import { ep } from "../../data/keys.js";
 import { useQuery } from "../../data/query.js";
-import { saveFile, useWrite } from "../../data/write.js";
+import { LOCKED, saveFile, useWrite } from "../../data/write.js";
 import { useAccount } from "../../hooks/useAccount.js";
 import { useFilters } from "../../hooks/useFilters.js";
 import { fmtDateTime, fmtInt } from "../../format.js";
@@ -35,7 +35,6 @@ import {
 import "./events.css";
 
 const LIMIT = 50;
-const LOCKED = "Unlock with the write token in Settings first";
 const COLS = 10;
 // after a label: the feed, the open events, the Overview's lists
 const REFETCH = ["events", "event|", "overview.status"];
@@ -400,7 +399,7 @@ function EventDetail({ id, tz }) {
 }
 
 // the RQ2 export: every event with its outcome and every change of a label as
-// CSV, behind the write token (fetched with it, handed to the browser as a file)
+// CSV, for a signed-in user (fetched and handed to the browser as a file)
 function ExportBar() {
   const w = useWrite();
   const [state, setState] = useState({ busy: null, error: null });

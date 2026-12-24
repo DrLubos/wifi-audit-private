@@ -5,9 +5,8 @@
 import { useState } from "react";
 import { ep } from "../data/keys.js";
 import { useQuery } from "../data/query.js";
-import { useWrite } from "../data/write.js";
+import { LOCKED, useWrite } from "../data/write.js";
 
-const LOCKED = "Unlock with the write token in Settings first";
 
 export default function AllowButton({ bssid, ssid, className = "btn2" }) {
   const w = useWrite();

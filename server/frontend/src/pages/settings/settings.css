@@ -1,26 +1,23 @@
-/* Settings (boards/Settings.dc.html, SettingsSensors.dc.html) and the
-   write-token box (also on other pages later). */
+/* Settings (boards/Settings.dc.html, SettingsSensors.dc.html). */
 .v2 .set-tabs { display: flex; flex-wrap: wrap; gap: 4px; border-bottom: 1px solid var(--border); }
-.v2 .set-tabs a, .v2 .set-tab-later {
+.v2 .set-tabs a {
   display: inline-flex; align-items: center; height: 44px; padding: 0 14px; border-bottom: 2px solid transparent;
   color: var(--muted); text-decoration: none;
 }
 .v2 .set-tabs a:hover { color: var(--text); }
 .v2 .set-tabs a[aria-current="page"] { border-bottom-color: var(--link); color: var(--text); font-weight: 500; }
-.v2 .set-tab-later { color: var(--faint); cursor: not-allowed; }
 
-.v2 .token-box {
-  padding: 14px 16px; border-radius: 10px; background: #f1f5f8; border: 1px solid #c9d7e2;
-  display: flex; flex-wrap: wrap; gap: 12px; align-items: flex-end; justify-content: space-between;
+.v2 .signin-box {
+  padding: 12px 16px; border-radius: 10px; background: #f1f5f8; border: 1px solid #c9d7e2; color: var(--neu-fg);
+  display: flex; flex-wrap: wrap; gap: 12px; align-items: center; justify-content: space-between;
 }
-.v2 .token-box.unlocked { background: var(--ok-bg); border-color: #b9dcc6; align-items: center; }
-.v2 .token-text { display: flex; flex-direction: column; gap: 2px; flex: 1 1 380px; font-size: 13px; color: var(--neu-fg); }
-.v2 .token-text h2 { font-size: 15px; color: var(--text); }
-.v2 .token-form { display: flex; flex-wrap: wrap; gap: 8px; align-items: flex-end; }
-.v2 .token-form .in { width: 220px; height: 40px; }
-.v2 .token-form .btn { height: 40px; }
-.v2 .token-error { flex-basis: 100%; font-size: 13px; color: var(--bad-fg); }
-.v2 .token-btn { height: 40px; padding: 0 16px; font-size: 14px; }
+.v2 .mail-list { display: flex; flex-direction: column; gap: 8px; flex: 0 1 400px; }
+.v2 .mail-list ul { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 6px; }
+.v2 .mail-list li { display: flex; gap: 10px; align-items: center; justify-content: space-between; }
+.v2 .mail-list li span { overflow-wrap: anywhere; }
+.v2 .mail-add { display: flex; gap: 8px; }
+.v2 .mail-add .in { height: 40px; min-width: 0; }
+.v2 .pw-form { display: flex; flex-direction: column; gap: 14px; max-width: 480px; }
 .v2 .lock-btn { height: 28px; padding: 0 10px; font-size: 12px; }
 
 .v2 .set-card { padding: 20px 22px; display: flex; flex-direction: column; gap: 14px; }

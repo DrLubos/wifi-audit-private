@@ -4,16 +4,15 @@
 // median sighting), paged by the api. "Friendly" adds the network as known
 // and legitimate; "Managed" asks for its expected security and allows the
 // BSSIDs seen in the period - without them every BSSID of the SSID would be
-// classified suspicious. Both need the write token (POST
+// classified suspicious. Both need a signed-in user (POST
 // /api/v2/settings/networks; the events are re-derived).
 
 import { useState } from "react";
-import { useWrite } from "../../data/write.js";
+import { LOCKED, useWrite } from "../../data/write.js";
 import { fmtInt } from "../../format.js";
 import { EXPECTED } from "../settings/settings.js";
 import { hiddenBssid, presenceText, securityBadge, siblingText, transientText, vendorList } from "./networks.js";
 
-const LOCKED = "Unlock with the write token in Settings first";
 const REFETCH = ["networks", "settings.networks", "aps", "ap|", "events", "event|", "overview"];
 // a network is configured by its SSID; a hidden BSSID without a known name has none
 const NO_NAME = "A hidden network without a known name cannot be configured by SSID";

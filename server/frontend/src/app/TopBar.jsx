@@ -1,9 +1,8 @@
 // The top bar (SPEC section 3): the filters the page uses (route handle), the
-// time of the newest stored poll, the write state (locked: a link to the
-// token box in Settings; unlocked: Lock).
+// time of the newest stored poll, who is signed in with Sign out (or Sign in,
+// while the automatic read-only sign-in is on).
 
-import { Link } from "react-router-dom";
-import { useWrite } from "../data/write.js";
+import { session, useSession } from "../data/session.js";
 import { RANGES } from "../hooks/filters.js";
 import { useAccount } from "../hooks/useAccount.js";
 import { useFilters } from "../hooks/useFilters.js";
@@ -14,7 +13,7 @@ const RANGE_LABEL = { "24h": "Last 24 hours", "7d": "Last 7 days", "30d": "Last 
 export default function TopBar() {
   const { keys, sensor, range, setFilter } = useFilters();
   const account = useAccount();
-  const w = useWrite();
+  const { user } = useSession();
   const names = (account.sensors ?? []).map((s) => s.name);
   return (
     <header className="top v2">
@@ -37,13 +36,18 @@ export default function TopBar() {
       </div>
       <div className="sync">
         <span>Latest data: {account.latestData ? fmtDateTime(account.latestData, account.tz) : "–"}</span>
-        {w.unlocked ? (
+        {user.auto ? (
           <>
-            <span className="b ok">Write unlocked</span>
-            <button type="button" className="btn2 lock-btn" onClick={w.lock}>Lock</button>
+            <span className="b neu" title="Sign in to make changes">Read only</span>
+            <button type="button" className="btn2 lock-btn" onClick={session.showForm}>Sign in</button>
           </>
         ) : (
-          <Link to="/settings/networks" className="b neu" title="Unlock with the write token in Settings">Write locked</Link>
+          <>
+            <span title="Signed in">{user.username}</span>
+            <button type="button" className="btn2 lock-btn" onClick={() => session.logout().catch(() => session.refresh())}>
+              Sign out
+            </button>
+          </>
         )}
       </div>
     </header>

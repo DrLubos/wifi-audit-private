@@ -8,7 +8,8 @@ import { leftText } from "../../app/status.js";
 import { fmtDateTime, fmtInt, partsOf } from "../../format.js";
 
 export const TABS = [
-  ["networks", "Networks"], ["classification", "Classification"], ["detectors", "Detectors"], ["sensors", "Sensors"],
+  ["networks", "Networks"], ["classification", "Classification"], ["detectors", "Detectors"],
+  ["notifications", "Notifications"], ["sensors", "Sensors"], ["account", "Account"],
 ];
 
 // --- networks -----------------------------------------------------------------------------------
@@ -136,6 +137,47 @@ export function detectorsProblem(d) {
       return `${k.replaceAll("_", " ")}: ${whole ? "a whole number" : "a number"} from ${lo} to ${hi}`;
     }
   }
+  return null;
+}
+
+// --- notifications (api/app/v2/writes.py parse_notifications) -----------------------------------
+
+const EMAILS_MAX = 20;
+const EMAIL = /^[A-Za-z0-9.!#$%&'*+/=?^_`{|}~-]{1,64}@(?:[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?\.)+[A-Za-z]{2,63}$/;
+
+// {emails} with the entry added, or {error}
+export function addEmail(emails, entry) {
+  const e = entry.trim();
+  if (e.length > 254 || !EMAIL.test(e)) return { error: "This is not an e-mail address." };
+  if (emails.some((x) => x.toLowerCase() === e.toLowerCase())) return { error: `${e} is in the list already.` };
+  if (emails.length >= EMAILS_MAX) return { error: `At most ${EMAILS_MAX} addresses.` };
+  return { emails: [...emails, e] };
+}
+
+export function notificationsDraft(d) {
+  return { emails: [...d.emails], disk_min_gb: String(d.disk_min_gb) };
+}
+
+export function notificationsBody(d) {
+  return { emails: d.emails, disk_min_gb: Number(d.disk_min_gb) };
+}
+
+// entry: what is still in the address field (saving would silently drop it)
+export function notificationsProblem(d, entry = "") {
+  const gb = Number(d.disk_min_gb);
+  if (d.disk_min_gb === "" || !(gb >= 0.1 && gb <= 1000)) return "free disk space: a number from 0.1 to 1000";
+  if (entry.trim()) return "Add the typed address first, or clear the field";
+  return null;
+}
+
+// --- account (api/app/v2/auth.py) ----------------------------------------------------------------
+
+export const PASSWORD_MIN = 10;
+
+export function passwordProblem({ current, next, again }) {
+  if (!current) return "Enter the current password";
+  if (next.length < PASSWORD_MIN) return `The new password needs at least ${PASSWORD_MIN} characters`;
+  if (next !== again) return "The two new passwords differ";
   return null;
 }
 

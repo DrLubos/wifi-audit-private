@@ -9,10 +9,9 @@
 
 import { useState } from "react";
 import Modal from "../../components/Modal.jsx";
-import { useWrite } from "../../data/write.js";
+import { LOCKED, useWrite } from "../../data/write.js";
 import { deleteGuard, renameNote, sensorBody, sensorNameProblem } from "./settings.js";
 
-const LOCKED = "Unlock with the write token above first";
 const REFETCH = ["settings.sensors", "sensors", "overview", "events"];
 
 export default function SensorList({ d }) {

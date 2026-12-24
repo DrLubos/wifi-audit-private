@@ -11,7 +11,7 @@
 
 	# HTTPS only (since 2026-10-17, SITE_ADDRESS = the box's sslip.io name):
 	# Caddy redirects http:// to https://, and HSTS keeps a browser from
-	# ever sending a request - the write token, the dashboard's cookies -
+	# ever sending a request - the password, the session cookie -
 	# over plain HTTP again (ignored while SITE_ADDRESS is ':80').
 	header Strict-Transport-Security "max-age=31536000"
 

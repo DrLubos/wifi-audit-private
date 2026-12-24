@@ -68,5 +68,10 @@ export function createStore(getJson) {
     for (const [key, e] of entries) entries.set(key, Object.freeze({ ...e, fetchedAt: 0 }));
   }
 
-  return { get, subscribe, fetchKey, isStale, invalidate, markStale, entries };
+  // another user signed in: nothing of the last one stays
+  function clear() {
+    entries.clear();
+  }
+
+  return { clear, get, subscribe, fetchKey, isStale, invalidate, markStale, entries };
 }

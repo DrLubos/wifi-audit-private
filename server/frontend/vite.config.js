@@ -7,7 +7,9 @@ export default defineConfig({
     // Local development only (`npm run dev` + `uvicorn app.main:app`):
     // in the container stack Caddy does this routing.
     proxy: {
-      "/api": "http://localhost:8000",
+      // the Host stays the page's own, as behind Caddy: the api refuses a write
+      // whose Origin is another host (api/app/v2/auth.py same_origin())
+      "/api": { target: "http://localhost:8000", changeOrigin: false },
     },
   },
 });

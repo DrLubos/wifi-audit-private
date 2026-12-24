@@ -15,6 +15,7 @@ import DiscardCard from "./DiscardCard.jsx";
 import Skeleton from "../../components/Skeleton.jsx";
 import { ep } from "../../data/keys.js";
 import { useQuery } from "../../data/query.js";
+import { LOCKED } from "../../data/write.js";
 import { useAccount } from "../../hooks/useAccount.js";
 import { useNow } from "../../hooks/useNow.js";
 import { useSave } from "./form.jsx";
@@ -49,7 +50,7 @@ function SaveMsg({ save }) {
   );
 }
 
-const lockedWhy = (w) => (w.unlocked ? undefined : "Unlock with the write token above first");
+const lockedWhy = (w) => (w.unlocked ? undefined : LOCKED);
 
 function ConfigCard({ d, account }) {
   const [params] = useSearchParams();

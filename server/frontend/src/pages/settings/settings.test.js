@@ -1,5 +1,6 @@
 import { test, eq, done } from "../../testing/tiny.js";
 import {
+  addEmail, notificationsBody, notificationsDraft, notificationsProblem, passwordProblem,
   adapterLine, adapterSource, deleteGuard, hardwareChangeBody, hardwareChangeProblem, renameNote, sensorBody,
   sensorNameProblem,
   addAllowed, classificationBody, discardBody, discardLine, discardProblem, classificationDraft, classificationProblem, configState, cycleText,
@@ -11,6 +12,26 @@ import {
 const TZ = "Europe/Bratislava";
 const PLANS = { all_89: Array.from({ length: 89 }, (_, i) => String(i)), ht20_37: Array.from({ length: 37 }, (_, i) => String(i)),
                 lock: ["1", "6", "11", "36"] };
+
+test("notifications: addresses, the body, what blocks saving", () => {
+  eq(addEmail([], " a@example.org "), { emails: ["a@example.org"] });
+  eq(Boolean(addEmail(["a@example.org"], "A@example.org").error), true);       // once, in any case
+  for (const bad of ["", "a", "a@b", "a@b.sk, c@d.sk", "A <a@b.sk>", "a@b.sk\nBcc: c@d.sk", "a b@c.sk", "a@-b.sk"]) {
+    eq(Boolean(addEmail([], bad).error), true, bad);
+  }
+  eq(Boolean(addEmail(Array.from({ length: 20 }, (_, i) => `u${i}@x.org`), "a@x.org").error), true);
+  const d = notificationsDraft({ emails: ["a@x.org"], disk_min_gb: 2, offline_min: 15 });
+  eq(notificationsBody(d), { emails: ["a@x.org"], disk_min_gb: 2 });
+  eq(notificationsProblem(d), null);
+  eq(Boolean(notificationsProblem(d, "b@x.org")), true);                       // typed, not added
+  eq(Boolean(notificationsProblem({ ...d, disk_min_gb: "" })), true);
+});
+
+test("account: the new password", () => {
+  eq(passwordProblem({ current: "old", next: "0123456789", again: "0123456789" }), null);
+  for (const f of [{ current: "", next: "0123456789", again: "0123456789" }, { current: "old", next: "short", again: "short" },
+                   { current: "old", next: "0123456789", again: "0123456780" }]) eq(Boolean(passwordProblem(f)), true);
+});
 
 test("networks: drafts, the body, allowed entries", () => {
   const api = { id: 3, ssid: "IK-WIFI", kind: "managed", expected_security: "open_allowed", require_mfp: false,

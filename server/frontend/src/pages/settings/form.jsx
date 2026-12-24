@@ -1,9 +1,9 @@
 // What the form tabs share: a draft that follows the stored data until it is
 // edited (useDraft), and the bar with Discard / Save and the result of the
-// last save (SaveBar). Saving needs the write token (useWrite).
+// last save (SaveBar). Saving needs a signed-in user (useWrite).
 
 import { useEffect, useRef, useState } from "react";
-import { useWrite } from "../../data/write.js";
+import { LOCKED, useWrite } from "../../data/write.js";
 import { sameBody } from "./settings.js";
 
 // draft = toDraft(data) until edited; a refetch replaces an unedited draft
@@ -46,7 +46,7 @@ export function useSave() {
 
 export function SaveBar({ label, dirty, problem, save, onSave, onDiscard }) {
   const locked = !save.w.unlocked;
-  const why = locked ? "Unlock with the write token above first" : problem || (!dirty ? "Nothing changed" : undefined);
+  const why = locked ? LOCKED : problem || (!dirty ? "Nothing changed" : undefined);
   return (
     <div className="save-bar">
       <span className="save-msg" role="status">

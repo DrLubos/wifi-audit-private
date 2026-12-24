@@ -232,3 +232,9 @@ dialog.modal td { padding: 8px 10px; border-bottom: 1px solid var(--border-soft)
 }
 .discard-banner .stack { display: flex; flex-direction: column; gap: 2px; flex: 1 1 320px; min-width: 0; }
 .discard-banner .em { color: inherit; font-weight: 600; }
+
+/* --- the login form (app/Login.jsx) --------------------------------------------------------- */
+.login { min-height: 100vh; display: grid; place-items: center; padding: 24px; box-sizing: border-box; }
+.v2 .login-card { width: min(380px, 100%); padding: 28px; box-sizing: border-box; display: flex; flex-direction: column; gap: 16px; }
+.v2 .login-head { display: flex; flex-direction: column; gap: 4px; }
+.v2 .login-card .btn { justify-content: center; }

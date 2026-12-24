@@ -1,5 +1,5 @@
 // The AP page (/aps/:bssid, boards/ApDetail.dc.html): identity, security and
-// policy, current load, the classification (locked until the write token),
+// policy, current load, the classification (locked until signed in),
 // signal strength by sensor over 7 days with the baselines, the clients by
 // weekday and hour (4 weeks, the AP's own scale), the utilization of its
 // channel (7 days), the configuration history, its events and the note.
@@ -14,7 +14,7 @@ import ErrorBox from "../../components/ErrorBox.jsx";
 import Skeleton from "../../components/Skeleton.jsx";
 import { ep } from "../../data/keys.js";
 import { useQuery } from "../../data/query.js";
-import { useWrite } from "../../data/write.js";
+import { LOCKED, useWrite } from "../../data/write.js";
 import { useAccount } from "../../hooks/useAccount.js";
 import { useNow } from "../../hooks/useNow.js";
 import { fmtDateTime, fmtInt, fmtPct } from "../../format.js";
@@ -30,7 +30,6 @@ import UtilColumns from "./UtilColumns.jsx";
 import "./aps.css";
 
 const COLORS = ["var(--c1)", "var(--c2)", "var(--c3)", "var(--c4)"];
-const LOCKED = "Unlock with the write token in Settings first";
 // after a classification: the rule events and every AP list change
 const REFETCH_CLASS = ["ap|", "aps", "events", "event|", "networks", "overview"];
 const HISTORY_SHOWN = 12;
@@ -396,7 +395,7 @@ function Classification({ bssid, c, tz }) {
         {c.by === "manual" && w.unlocked && (
           <> · <button type="button" className="link-btn" disabled={state.busy} onClick={() => put(null)}>back to the rules</button></>
         )}
-        {!w.unlocked && " · changing it needs the write token"}
+        {!w.unlocked && " · sign in to change it"}
       </span>
       {state.error && <span className="bad-text tiny" role="alert">{state.error}</span>}
     </div>
@@ -431,7 +430,7 @@ function Note({ bssid, note, tz }) {
         </button>
         <span className="muted tiny">
           {state.error ? <span className="bad-text">{state.error}</span> : state.ok
-            ?? (note.at ? `last saved ${fmtDateTime(note.at, tz)}` : !w.unlocked ? "Saving requires the write token until login exists." : "")}
+            ?? (note.at ? `last saved ${fmtDateTime(note.at, tz)}` : !w.unlocked ? "Sign in to save a note." : "")}
         </span>
       </div>
     </section>

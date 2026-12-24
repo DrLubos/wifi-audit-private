@@ -1,6 +1,6 @@
 // The rogue banner (Networks board): unknown BSSIDs that broadcast a managed
 // SSID (classification suspicious), with the open event; "Add to allowed
-// BSSIDs" per BSSID (the write token; the same action as on the event).
+// BSSIDs" per BSSID (a signed-in user; the same action as on the event).
 
 import { Link } from "react-router-dom";
 import { fmtDateTime, fmtDbm } from "../../format.js";

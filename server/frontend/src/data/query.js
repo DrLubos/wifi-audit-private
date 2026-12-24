@@ -6,9 +6,11 @@
 
 import { useEffect, useRef, useSyncExternalStore } from "react";
 import { getJson } from "./api.js";
+import { onSessionChange } from "./session.js";
 import { createStore } from "./store.js";
 
 export const store = createStore(getJson);
+onSessionChange(store.clear);
 
 export function useQuery(key, url, { staleMs = 60_000, refetchMs = 0 } = {}) {
   const k = Array.isArray(key) ? key.join("|") : key;

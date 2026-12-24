@@ -10,13 +10,12 @@
 import { useState } from "react";
 import { useSearchParams } from "react-router-dom";
 import Modal from "../../components/Modal.jsx";
-import { useWrite } from "../../data/write.js";
+import { LOCKED, useWrite } from "../../data/write.js";
 import { fmtDateTime } from "../../format.js";
 import {
   adapterLine, adapterSource, hardwareChangeBody, hardwareChangeProblem, utcToZoned, zonedToUtc,
 } from "./settings.js";
 
-const LOCKED = "Unlock with the write token above first";
 const REFETCH = ["settings.sensors", "sensors"];
 
 export default function HardwareCard({ d, tz }) {
