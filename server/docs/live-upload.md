@@ -1125,3 +1125,16 @@ tests PASS, refresher swapped 17:56 between two rounds. Lessons: restoring a
 dump into the scratch database on the box took 52 min and its measurements
 slowed the live rollups to 740-1,035 s a round (the uploader was unaffected) -
 do it at night; `NOTIFY_*` is empty in `.env`, so nothing mailed the full disk.
+
+**2026-12-24, schema 23 (sign-in):** `users`, `sessions` and the notification
+settings of the account (`docs/dashboard-v2/SPEC.md` section 8). Backup
+`wifi_audit-20261224T205500Z.dump` copied to the Mac (sha256 equal),
+`migrate_schema23.sh` 21:16:26-21:16:40 UTC, 14 fixture tests PASS; api
+swapped 21:21:40, frontend after it, refresher 21:22:17 between two rounds;
+the sensor's uploads went on (200). `WRITE_TOKEN` in the box's `.env` is no
+longer read. The images of before are kept as `wifi-audit-api:schema22` and
+`wifi-audit-frontend:schema22` (a way back together with
+`ops/rollback_schema23.sql`). Before the rollout, 20:45:33-20:45:38 UTC, a page load
+met a full pool (503, one ingest batch refused and sent again by the sensor):
+the box waited for its disk (64 % iowait 20:40-20:50 at the usual throughput,
+a rollup round of 376 s) - Postgres did not restart, the disk was not full.
