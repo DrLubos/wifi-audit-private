@@ -1,7 +1,7 @@
 // Settings > Detectors (Settings board): the detector parameters of the
 // account. The sensor-offline minutes apply at once (the sensor events are
-// re-derived after the save); the batch detectors still take their
-// command-line options and read these in a later step - said on the page.
+// re-derived after the save); the batch detectors read the rest at the start
+// of each run (server/detection/, nightly) - said on the page.
 
 import ErrorBox from "../../components/ErrorBox.jsx";
 import Skeleton from "../../components/Skeleton.jsx";
@@ -38,8 +38,8 @@ export default function DetectorsTab() {
       <div className="set-head">
         <h2 id="det-h">Detectors</h2>
         <span className="muted small">
-          Detector sensitivity, stored with the account. The sensor-offline minutes apply at once; the batch
-          detectors (deauth flood, evil twin) still take their command-line options and read these in a later step.
+          Detector sensitivity, stored with the account. The sensor-offline minutes apply at once; deauth flood
+          and evil twin use the new limits from their next nightly run (the last 48 h). Events already stored are kept.
         </span>
       </div>
       {q.error && <ErrorBox error={q.error} />}

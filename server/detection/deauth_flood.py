@@ -56,6 +56,9 @@ operator-trusted AP (ap_baselines.trusted).
 Evidence only (not a trigger, to be judged against a staged attack): the AP's
 non-data frame rate per poll, d(pk_total - pk_data), with a median + 1.4826*MAD
 baseline over the lookback, the same estimator refresh_ap_baselines() uses.
+
+--min-bursts and --burst-window come from the settings of the sensor's account
+(Settings > Detectors) unless given on the command line.
 """
 
 import json
@@ -75,6 +78,9 @@ CORROBORATING_HEADERS = ("BCASTDISCON", "DISCONCODEINVALID")
 ATTACK_DIRECTIONS = ("from_ap", "broadcast")
 SEVERITIES = ("info", "low", "medium", "high", "critical")
 BASELINE_MIN_HOURS = 24         # less lookback data than this -> fall back to the scan range
+# options the account sets: argparse dest -> (Params field, account_settings column)
+ACCOUNT_OPTIONS = {"min_bursts": ("min_bursts", "deauth_min_bursts"),
+                   "burst_window": ("burst_window_s", "deauth_window_s")}
 
 
 # --- SQL ----------------------------------------------------------------------------
@@ -197,11 +203,14 @@ class Params:
     lookback_s: float = 7 * 86400
     headers: tuple = TRIGGER_HEADERS
     counter_only: bool = False           # ignore disconnects_last (the pre-v3 counterfactual)
+    limits_from: dict = field(default_factory=dict)      # report only: common.resolve_limits()
 
     @classmethod
-    def from_args(cls, args):
-        return cls(gap_s=args.gap, max_gap_s=args.max_gap, min_bursts=args.min_bursts,
-                   burst_window_s=args.burst_window, alpha=args.alpha, sustain_s=args.sustain,
+    def from_args(cls, args, settings=None):
+        """SETTINGS: common.account_limits(); an option given in ARGS wins over it."""
+        limits, limits_from = common.resolve_limits(args, ACCOUNT_OPTIONS, settings, cls())
+        return cls(gap_s=args.gap, max_gap_s=args.max_gap, **limits, limits_from=limits_from,
+                   alpha=args.alpha, sustain_s=args.sustain,
                    lookback_s=common.parse_duration(args.lookback),
                    headers=tuple(h.strip().upper() for h in args.headers.split(",") if h.strip()),
                    counter_only=getattr(args, "counter_only", False))
@@ -660,10 +669,10 @@ def add_arguments(p):
     p.add_argument("--max-gap", type=float, default=120, metavar="S",
                    help="fallback rule only (rows without disconnects_last): a counter change counts "
                         "only if the previous poll is this close (default 120)")
-    p.add_argument("--min-bursts", type=int, default=3, metavar="N",
-                   help="rule B floor: burst polls within --burst-window (default 3)")
-    p.add_argument("--burst-window", type=float, default=600, metavar="S",
-                   help="sliding window for rule B (default 600)")
+    p.add_argument("--min-bursts", type=int, metavar="N",
+                   help="rule B floor: burst polls within --burst-window (default: the account's setting, else 3)")
+    p.add_argument("--burst-window", type=float, metavar="S",
+                   help="sliding window for rule B (default: the account's setting, else 600)")
     p.add_argument("--alpha", type=float, default=1e-4,
                    help="Poisson tail for the per-AP threshold above the floor (default 1e-4)")
     p.add_argument("--sustain", type=float, default=60, metavar="S",
@@ -683,7 +692,6 @@ def add_arguments(p):
 
 
 def run(args):
-    params = Params.from_args(args)
     try:
         frm, to = common.window_from_args(args.from_, args.to)
     except ValueError as e:
@@ -693,6 +701,7 @@ def run(args):
         with conn.transaction():
             conn.execute("SET TRANSACTION READ ONLY")      # the analysis can only read
             sensor = common.get_sensor(conn, args.sensor)
+            params = Params.from_args(args, common.account_limits(conn, sensor))
             episodes, findings, info = analyse(conn, sensor, frm, to, params, quiet=args.json)
         if not args.dry_run and findings:
             with conn.transaction():                       # the only writes: detections
@@ -713,6 +722,7 @@ def report(sensor, frm, to, params, episodes, findings, info, args):
     print("  params: gap %ss, max-gap %ss, min-bursts %d in %ss, alpha %g, sustain %ss, lookback %s, triggers %s"
           % (params.gap_s, params.max_gap_s, params.min_bursts, params.burst_window_s, params.alpha,
              params.sustain_s, fmt_dur(params.lookback_s), ",".join(params.headers)), file=out)
+    print(common.limits_line(ACCOUNT_OPTIONS, params), file=out)
     print("  scanned %s .. %s: %d burst polls (%d exact, %d counter) on %d APs, %d trigger alerts, "
           "%d corroborating alerts, %d episodes, %d in the window and above the floor, %d detections"
           % (fmt_ts(info["scan_from"]), fmt_ts(info["scan_to"]), info["bursts"], info["bursts_last"],

@@ -37,7 +37,7 @@ redacted; labels with a reason by the operator).
 | File | Purpose |
 |---|---|
 | `__main__.py` | `python -m detection <detector> [options]`; one subcommand per detector |
-| `common.py` | connection from `DATABASE_URL`, sensor resolution, `--from/--to` parsing, table printer |
+| `common.py` | connection from `DATABASE_URL`, sensor resolution, the account's limits, `--from/--to` parsing, table printer |
 | `detections.py` | the sink: matches an episode to its stored row and inserts or refreshes it |
 | `deauth_flood.py` | the deauth/disassoc flood detector (below) |
 | `evil_twin.py` | the RSSI-baseline / evil-twin detector (below) |
@@ -48,6 +48,33 @@ redacted; labels with a reason by the operator).
 Every detector runs its analysis in a `READ ONLY` transaction and its writes in
 a second transaction that touches only `detections`; `--dry-run` skips the
 second one.
+
+## Limits: the account's settings
+
+Five options default to the limits that the sensor's account has set in the
+dashboard (Settings > Detectors, `account_settings`), read in the run's
+read-only transaction (`common.account_limits()`):
+
+| detector | option | `account_settings` | built-in |
+|---|---|---|---|
+| `deauth-flood` | `--min-bursts` | `deauth_min_bursts` | 3 |
+| `deauth-flood` | `--burst-window` | `deauth_window_s` | 600 |
+| `evil-twin` | `--k` | `evil_twin_k` | 6 |
+| `evil-twin` | `--floor-db` | `evil_twin_min_db` | 8 |
+| `evil-twin` | `--channel-guard` | `evil_twin_guard_s` | 0 |
+
+- **An option on the command line wins**, then the setting, then the built-in
+  value (an account without a settings row). The built-in values are also the
+  settings' defaults, so an unchanged account gets the same results as before
+  2026-12-24, when the settings had no effect.
+- **`fp-audit` never reads the settings**: its audits stay comparable with
+  each other and with the findings.
+- **Traceable**: `evidence.params` holds the values a row was made with, and
+  the report's `limits:` line each value and its origin (`option`, `account`,
+  `default`); the refresher logs that line of every nightly run.
+- A changed limit works from the next run on, over that run's window (nightly:
+  the last 48 h). It re-grades the stored episodes it finds again; a stored
+  row that the new limits would no longer report stays, it is not deleted.
 
 ## Idempotency
 
@@ -191,8 +218,8 @@ Per sensor and AP, over `[--from, --to)` widened by `--gap` on both sides:
 | `--sensor` | first sensor | `sensors.name` |
 | `--gap` | 300 s | silence that closes an episode (a flood produces an alert at least every ~12 s) |
 | `--max-gap` | 120 s | fallback rule only: a counter change counts only if the previous poll is this close (localisable); the exact rule carries its own time |
-| `--min-bursts` | 3 | rule B floor (organic maximum: 2 per AP per hour) |
-| `--burst-window` | 600 s | sliding window for rule B |
+| `--min-bursts` | the account's setting (3) | rule B floor (organic maximum: 2 per AP per hour) |
+| `--burst-window` | the account's setting (600 s) | sliding window for rule B |
 | `--alpha` | 1e-4 | Poisson tail for the per-AP threshold above the floor |
 | `--sustain` | 60 s | alert span that makes an episode `high` |
 | `--lookback` | 7d | baseline window before `--from`; APs with < 24 h of it fall back to the scan range (marked in the evidence). The episode being judged is left out of the range it lies in (`baseline_without()`: its own bursts and time; `baseline.own_bursts_excluded`) - with them in the rate a slow flood on an AP first seen an hour earlier had 6 bursts against a threshold of 7 |
@@ -426,6 +453,8 @@ audit separate median-shift from spread-inflation.
 `--trusted-source whitelist|baseline`, `--baseline-hours 24`, `--persist-hours 1`,
 `--persist-obs 20`, `--include-random-bssid` (off), `--max-floor-share 0.35`,
 `--channel-guard 0` (off); `--dry-run`/`--verbose`/`--json` as elsewhere.
+`--k`, `--floor-db` and `--channel-guard` default to the account's settings
+("Limits" above), shown here with their built-in values.
 
 **Seeded false-positive audit** (no rogue present, so every detection is a false
 positive) - `python -m detection fp-audit` (`fp_audit.py`), **read-only**: it

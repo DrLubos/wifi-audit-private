@@ -29,6 +29,9 @@ else "open"; plus the AP kind (campus / randomised / other). The channel class
 is timing, not a proven cause: campus radios change channel 15-19 times a day,
 so +-1 h of some change covers ~41 % of their time (findings section 10).
 
+The limits are the command line's or the built-in defaults, never the account's
+settings (Settings > Detectors), so audits stay comparable with findings.md.
+
 --mode floor-share: per AP the share f of censored floor readings and the
 bias of the valid-only median, Q(0.5) - Q((0.5 - f) / (1 - f)) of the valid
 readings; the admissible --max-floor-share interval is [largest f whose bias
@@ -319,14 +322,14 @@ def run_floor_share(conn, sensor, frm, to):
 # --- CLI -----------------------------------------------------------------------------
 
 def add_arguments(p):
-    et.add_arguments(p)
+    et.add_arguments(p, account="fixed, not the account's setting:")
     p.add_argument("--mode", choices=("audit", "floor-share"), default="audit")
     p.add_argument("--ks", default="3,4,6", help="k values for the split audit (default 3,4,6)")
     p.add_argument("--split-at", metavar="WHEN", help="split point (default: the middle of the window)")
 
 
 def run(args):
-    params = et.Params.from_args(args)
+    params = et.Params.from_args(args)           # never the account's settings: comparable audits
     try:
         frm, to = common.window_from_args(args.from_, args.to)
     except ValueError as e:

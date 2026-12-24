@@ -317,6 +317,7 @@ class Detectors(unittest.TestCase):
             f.write("import sys\n"
                     "name = sys.argv[1]\n"
                     "print('%s  sensor %s  window ...' % (name, sys.argv[3]))\n"
+                    "print('  limits: --k 6 (account)')\n"
                     "print('  scanned a .. b: 3 APs')\n"
                     "print('  1  b  SomeSSID  02:00:00:00:00:01  ...')\n"
                     "sys.exit(2 if name == 'broken' else 0)\n")
@@ -329,7 +330,7 @@ class Detectors(unittest.TestCase):
     def test_summary_lines_only(self):
         ok, dur, lines = refresher.run_detector("evil-twin", "pi-fri", T1, T2)
         self.assertTrue(ok)
-        self.assertEqual(lines, ["scanned a .. b: 3 APs"])           # no table row with an SSID / BSSID
+        self.assertEqual(lines, ["limits: --k 6 (account)", "scanned a .. b: 3 APs"])           # no table row with an SSID / BSSID
 
     def test_a_failing_detector_is_reported_not_raised(self):
         ok, dur, lines = refresher.run_detector("broken", "pi-fri", T1, T2)

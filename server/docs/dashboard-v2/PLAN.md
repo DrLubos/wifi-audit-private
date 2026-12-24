@@ -201,7 +201,7 @@ follows the period filter.
 |---|---|
 | Networks (managed/friendly, expected security, MFP required, allowed BSSIDs/OUIs) | new: `networks` + write endpoints |
 | Classification (4 rules) | new: `account_settings` |
-| Detectors (deauth bursts/window, evil twin k and min dB, guard, sensor-offline minutes) | new: `account_settings`; the batch detectors read them in a later step (today they take CLI options) |
+| Detectors (deauth bursts/window, evil twin k and min dB, guard, sensor-offline minutes) | new: `account_settings`; the batch detectors read them at the start of a run (since 2026-12-24; a CLI option wins) |
 | Sensors (plan, dwell, poll for selected sensors; mixed-plan warning; history with data boundaries) | new: `sensor_config`, `sensor_annotations`; delivery to the sensor is out of scope (Q10) |
 | Write-token box | new (phase 5) |
 
@@ -1538,7 +1538,8 @@ hardware catalog), each stopped before its deploy:
   are empty, so its premise does not hold (decision for the developer);
   "Send" is "Save for <sensor>" and says the configuration is not delivered;
   Upload is described as it is (snapshot imports now); the Detectors tab
-  says the batch detectors still take their CLI options.
+  said the batch detectors still take their CLI options (they read the
+  account's settings since 2026-12-24, `detection/README.md`).
 - *Corrections* in `ops/seed_sensor_history.sql` (the developer's decisions):
   27 Sep 12:17:20 - 12:22:55 is a no-frames window, 15 Sep 13:53 - 14:55 "first
   hour after installation (not investigated)", the 6 Oct note in local time.

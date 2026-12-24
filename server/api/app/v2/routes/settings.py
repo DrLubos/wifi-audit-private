@@ -186,8 +186,8 @@ def detectors(request: Request, acc=Depends(deps.get_account)):
 @router.put("/detectors", dependencies=[Depends(deps.require_write)])
 def put_detectors(body: dict = Body(...), acc=Depends(deps.get_account)):
     """The detector parameters. The sensor-offline minutes apply at once (the
-    sensor events are re-derived); the batch detectors still take their
-    command-line options (they read these in a later step)."""
+    sensor events are re-derived); the batch detectors read theirs at the
+    start of each run (server/detection/, nightly) and keep the stored events."""
     return _put_settings(acc, body, writes.parse_detectors, DETECTORS, "detectors_update", "settings.detectors")
 
 

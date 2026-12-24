@@ -82,7 +82,10 @@ Conventions for the stack:
   process; `REFRESH_DETECTORS` in `.env`, empty = off); by hand with `docker
   compose run --rm detect <detector> --from .. --to ..`. Never part of ingest;
   read-only on every source table, writes only `detections`, idempotent
-  re-runs, never an operator's label. The evaluation against staged attacks
+  re-runs, never an operator's label. `--min-bursts`, `--burst-window`, `--k`,
+  `--floor-db` and `--channel-guard` default to the account's settings
+  (Settings > Detectors, `account_settings`); an option on the command line
+  wins, `fp-audit` never reads the settings. The evaluation against staged attacks
   (ROC, RQ2, RQ3) is in `evaluation/`. Read `detection/README.md` before
   touching it. Hard-won fact: `observations.disconnects` (Kismet
   `client_disconnects`) is NOT a cumulative counter but the size of the current

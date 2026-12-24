@@ -59,6 +59,12 @@ docker compose run --rm evaluate report --groundtruth docs/groundtruth.enriched.
     --counter-only-json docs/counter_only.json --out docs/evaluation.md
 ```
 
+The detector's limits default to the account's settings (Settings > Detectors),
+so for numbers that go into the thesis give them explicitly in every run that is
+compared (`--min-bursts 3 --burst-window 600`; evil-twin: `--k 6 --floor-db 8
+--channel-guard 0`). The limits a stored row was made with are in its
+`evidence.params`.
+
 Without containers: `cd server && DATABASE_URL=... python -m evaluation report ...`
 (needs psycopg 3 for the DB path; `--detections-json FILE` bypasses the DB
 entirely, e.g. for a dry run against a detector `--json` dump).

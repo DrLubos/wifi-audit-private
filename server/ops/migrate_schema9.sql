@@ -64,7 +64,8 @@ CREATE TABLE account_settings (
   ignore_weaker_dbm    smallint,                       -- NULL = off
   -- mobile APs: case-insensitive prefixes of devices.manuf
   mobile_vendors       text[] NOT NULL DEFAULT ARRAY['Apple', 'Samsung', 'Google', 'OnePlus', 'Motorola'],
-  -- detector parameters (the batch detectors read them in a later step)
+  -- detector parameters (the batch detectors read them at the start of a run;
+  -- an option on their command line wins)
   deauth_min_bursts    integer NOT NULL DEFAULT 3,
   deauth_window_s      integer NOT NULL DEFAULT 600,
   evil_twin_k          real NOT NULL DEFAULT 6,

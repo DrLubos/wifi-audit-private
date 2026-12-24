@@ -155,7 +155,7 @@ def run_detector(name, sensor, frm, to, timeout=DETECT_TIMEOUT_S):
     except (OSError, subprocess.TimeoutExpired) as e:
         return False, time.monotonic() - t, [str(e)[:300]]
     lines = [ln.strip() for ln in (r.stdout + r.stderr).splitlines()
-             if ln.strip().startswith(("scanned", "peak RSS", "eligibility"))]
+             if ln.strip().startswith(("limits", "scanned", "peak RSS", "eligibility"))]
     if r.returncode != 0:
         lines.append((r.stderr.strip().splitlines() or ["exit %d" % r.returncode])[-1][:300])
     return r.returncode == 0, time.monotonic() - t, lines

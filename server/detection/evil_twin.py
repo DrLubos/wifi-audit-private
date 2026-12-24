@@ -53,6 +53,9 @@ OUI and crypt match the trusted set, medium otherwise, +1 when close/strong or
 Everything is read-only (SET TRANSACTION READ ONLY); the only writes are the
 detections rows through detections.write().
 
+--k, --floor-db and --channel-guard come from the settings of the sensor's
+account (Settings > Detectors) unless given on the command line.
+
 Memory is bounded independently of the window length: the observations are
 streamed through a server-side cursor ordered by (device_key, ts) and processed
 one AP at a time with a W-reading sliding window, so a 12-day window needs the
@@ -79,6 +82,10 @@ SIGNAL_A = "a"                  # unknown BSSID for an established SSID (members
 SIGNAL_B = "b"                  # RSSI baseline deviation (episodes)
 SEVERITIES = ("info", "low", "medium", "high", "critical")
 APSPOOF_HEADERS = ("APSPOOF",)
+# options the account sets: argparse dest -> (Params field, account_settings column)
+ACCOUNT_OPTIONS = {"k": ("k", "evil_twin_k"),
+                   "floor_db": ("floor_db", "evil_twin_min_db"),
+                   "channel_guard": ("channel_guard_s", "evil_twin_guard_s")}
 
 
 # --- SQL ----------------------------------------------------------------------------
@@ -197,16 +204,19 @@ class Params:
                                         # off: +-1 h blinds 41 % of campus AP time (findings s. 10)
     close_dbm: float = -60              # (a) 'close/strong' escalation
     strong_db: float = 10
+    limits_from: dict = field(default_factory=dict)      # report only: common.resolve_limits()
 
     @classmethod
-    def from_args(cls, args):
-        return cls(gap_s=args.gap, window_w=args.window, k=args.k, floor_db=args.floor_db,
+    def from_args(cls, args, settings=None):
+        """SETTINGS: common.account_limits(); an option given in ARGS wins over it.
+        fp-audit passes none: its numbers do not move with the account's settings."""
+        limits, limits_from = common.resolve_limits(args, ACCOUNT_OPTIONS, settings, cls())
+        return cls(gap_s=args.gap, window_w=args.window, **limits, limits_from=limits_from,
                    spread_k=args.spread_k, persistence=args.persistence,
                    persist_window_s=args.persist_window, med_dev_db=args.med_dev, high_dev_db=args.high_dev,
                    trusted_source=args.trusted_source, baseline_hours=args.baseline_hours,
                    persist_hours=args.persist_hours, persist_obs=args.persist_obs,
-                   include_random_bssid=args.include_random_bssid, max_floor_share=args.max_floor_share,
-                   channel_guard_s=args.channel_guard)
+                   include_random_bssid=args.include_random_bssid, max_floor_share=args.max_floor_share)
 
     def as_dict(self):
         return {"gap_s": self.gap_s, "window_w": self.window_w, "k": self.k,
@@ -789,7 +799,8 @@ def analyse(conn, sensor, frm, to, params, quiet=False):
 
 # --- CLI -------------------------------------------------------------------------------------
 
-def add_arguments(p):
+def add_arguments(p, account="the account's setting, else"):
+    """ACCOUNT: how the help names the default of the options the account sets."""
     p.add_argument("--from", dest="from_", metavar="WHEN",
                    help="window start, ISO 8601 (UTC if no offset); default: --to minus 24h")
     p.add_argument("--to", metavar="WHEN", help="window end (exclusive); default: now")
@@ -798,10 +809,10 @@ def add_arguments(p):
                    help="silence that closes an episode (default 300)")
     p.add_argument("--window", "-W", type=int, default=10, metavar="N",
                    help="observations per sliding window for signal b (default 10)")
-    p.add_argument("--k", type=float, default=6.0,
-                   help="median-shift threshold in robust sigmas (default 6)")
-    p.add_argument("--floor-db", type=float, default=8.0, metavar="DB",
-                   help="absolute floor on the median shift, dB (default 8)")
+    p.add_argument("--k", type=float,
+                   help="median-shift threshold in robust sigmas (default: %s 6)" % account)
+    p.add_argument("--floor-db", type=float, metavar="DB",
+                   help="absolute floor on the median shift, dB (default: %s 8)" % account)
     p.add_argument("--spread-k", type=float, default=3.0,
                    help="spread-inflation: window MAD vs k*baseline sigma (default 3)")
     p.add_argument("--persistence", type=int, default=6, metavar="N",
@@ -827,10 +838,10 @@ def add_arguments(p):
     p.add_argument("--max-floor-share", type=float, default=0.35, metavar="F",
                    help="(b) ineligible when the baseline's share of floor (censored) readings exceeds "
                         "this (default 0.35, derived in findings section 11)")
-    p.add_argument("--channel-guard", type=float, default=0, metavar="S",
+    p.add_argument("--channel-guard", type=float, metavar="S",
                    help="(b) drop deviating windows within S seconds of the AP's own advertised-channel "
-                        "change (default 0 = off; 3600 removes the high false positives but blinds "
-                        "~41 %% of campus AP time - measured trade-off in findings section 10)")
+                        "change (default: " + account + " 0 = off; 3600 removes the high false positives "
+                        "but blinds ~41 %% of campus AP time - measured trade-off in findings section 10)")
     p.add_argument("--dry-run", action="store_true", help="analyse and print, write nothing")
     p.add_argument("--verbose", "-v", action="store_true", help="print every episode/candidate")
     p.add_argument("--json", action="store_true",
@@ -838,7 +849,6 @@ def add_arguments(p):
 
 
 def run(args):
-    params = Params.from_args(args)
     try:
         frm, to = common.window_from_args(args.from_, args.to)
     except ValueError as e:
@@ -848,6 +858,7 @@ def run(args):
         with conn.transaction():
             conn.execute("SET TRANSACTION READ ONLY")
             sensor = common.get_sensor(conn, args.sensor)
+            params = Params.from_args(args, common.account_limits(conn, sensor))
             episodes, unknowns, findings, info = analyse(conn, sensor, frm, to, params, quiet=args.json)
         if not args.dry_run and findings:
             with conn.transaction():
@@ -867,6 +878,7 @@ def report(sensor, frm, to, params, episodes, unknowns, findings, info, args):
     print("  params: window %d, k %g, floor %g dB, persistence %d in %ss, gap %ss, trusted-source %s"
           % (params.window_w, params.k, params.floor_db, params.persistence,
              params.persist_window_s, params.gap_s, params.trusted_source), file=out)
+    print(common.limits_line(ACCOUNT_OPTIONS, params), file=out)
     print("  scanned %s .. %s: %d APs, %d deviating windows, %d episodes -> %d (b) detections; "
           "%d established SSIDs, %d unknown-BSSID candidates -> %d (a) detections"
           % (fmt_ts(info["scan_from"]), fmt_ts(info["scan_to"]), info["aps_scanned"],

@@ -55,6 +55,46 @@ MANAGED_CTE = """managed AS MATERIALIZED (
 )"""
 
 
+# --- the account's detector limits (Settings > Detectors) ------------------------
+
+# account_settings of the sensor's account; every column NULL when it has no row.
+LIMITS_SQL = """
+SELECT st.deauth_min_bursts, st.deauth_window_s, st.evil_twin_k, st.evil_twin_min_db, st.evil_twin_guard_s
+FROM sensors s LEFT JOIN account_settings st ON st.account_id = s.account_id
+WHERE s.id = %(sid)s"""
+
+
+def account_limits(conn, sensor):
+    """The detector limits the sensor's account has set: {column: value}."""
+    return dict(conn.execute(LIMITS_SQL, {"sid": sensor["id"]}).fetchone() or {})
+
+
+def resolve_limits(args, options, settings, defaults):
+    """The value of each option that the account can set, and where it came from.
+    OPTIONS: {argparse dest: (Params field, account_settings column)}. An option
+    given on the command line wins (its argparse default is None), then the
+    account's setting, then the field's default in DEFAULTS (a Params).
+    SETTINGS None = the account is not asked (fp-audit).
+    Returns ({field: value}, {field: 'option' | 'account' | 'default'})."""
+    values, source = {}, {}
+    for dest, (name, column) in options.items():
+        given, stored = getattr(args, dest), (settings or {}).get(column)
+        if given is not None:
+            values[name], source[name] = given, "option"
+        elif stored is not None:
+            values[name], source[name] = stored, "account"
+        else:
+            values[name], source[name] = getattr(defaults, name), "default"
+    return values, source
+
+
+def limits_line(options, params):
+    """One report line: the limits this run used and where each came from."""
+    return "  limits: " + ", ".join(
+        "--%s %g (%s)" % (dest.replace("_", "-"), getattr(params, name), params.limits_from.get(name, "default"))
+        for dest, (name, _) in options.items())
+
+
 # --- time -----------------------------------------------------------------------
 
 def parse_when(text):
