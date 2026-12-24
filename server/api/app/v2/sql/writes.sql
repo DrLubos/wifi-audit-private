@@ -146,3 +146,30 @@ WITH t AS (SELECT id, started_at, until, ended_at, ended_by, note, active, polls
                   seq_to
            FROM discard_window_totals WHERE id = %(id)s)
 SELECT * FROM t
+
+-- name: notifications_update
+-- Who gets the notification e-mails and the disk alarm (schema 23; app/notify.py).
+UPDATE account_settings SET notify_emails = %(emails)s::text[], notify_disk_min_gb = %(disk_min_gb)s, updated_at = now()
+WHERE account_id = %(account_id)s
+RETURNING account_id
+
+-- name: session_open
+-- A sign-in: the session row (the token's hash), the time on the user, and
+-- the expired sessions of everyone go.
+WITH old AS (DELETE FROM sessions WHERE expires_at <= now()),
+     u AS (UPDATE users SET last_login_at = now() WHERE id = %(user_id)s)
+INSERT INTO sessions (token_hash, user_id, expires_at)
+VALUES (%(token_hash)s, %(user_id)s, now() + make_interval(days => %(days)s))
+RETURNING user_id
+
+-- name: session_close
+DELETE FROM sessions WHERE token_hash = %(token_hash)s RETURNING user_id
+
+-- name: password_update
+-- A new password ends every other session of the user (keep: the one it was
+-- changed in, NULL = none).
+WITH gone AS (DELETE FROM sessions WHERE user_id = %(user_id)s
+              AND token_hash IS DISTINCT FROM %(keep)s::bytea)
+UPDATE users SET password_hash = %(password_hash)s, password_changed_at = now()
+WHERE id = %(user_id)s
+RETURNING id

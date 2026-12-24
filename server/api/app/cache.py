@@ -12,7 +12,8 @@ Standard library only (unit-tested without FastAPI: tests/test_cache.py).
 
 # Same freshness as the other read endpoints; after that the browser
 # revalidates and gets a 304 until the next refresh.
-CACHE_CONTROL = "public, max-age=60"
+# private: a response belongs to the signed-in user's account.
+CACHE_CONTROL = "private, max-age=60"
 
 
 def v2_etag(account_id, refreshed_at, write_version, events_at, bucket_epoch, *extra):

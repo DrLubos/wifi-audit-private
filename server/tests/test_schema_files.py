@@ -48,6 +48,8 @@ MIGRATION21 = open(os.path.join(HERE, "..", "ops", "migrate_schema21.sql"), enco
 ROLLBACK21 = open(os.path.join(HERE, "..", "ops", "rollback_schema21.sql"), encoding="utf-8").read()
 MIGRATION22 = open(os.path.join(HERE, "..", "ops", "migrate_schema22.sql"), encoding="utf-8").read()
 ROLLBACK22 = open(os.path.join(HERE, "..", "ops", "rollback_schema22.sql"), encoding="utf-8").read()
+MIGRATION23 = open(os.path.join(HERE, "..", "ops", "migrate_schema23.sql"), encoding="utf-8").read()
+ROLLBACK23 = open(os.path.join(HERE, "..", "ops", "rollback_schema23.sql"), encoding="utf-8").read()
 SCHEMA20_TABLES = ("sensor_discard_windows", "sensor_discarded_batches")
 SCHEMA20_FUNCTIONS = ("discard_active", "discard_intervals", "sensor_excluded", "discarded_seqs", "ingest_resume",
                       "discard_close", "discard_close_expired", "discard_start", "discard_stop")
@@ -107,6 +109,9 @@ class SchemaFiles(unittest.TestCase):
             if t == "sensor_uploads":      # schema 14 added the batch columns
                 self.assertIn("CONSTRAINT sensor_uploads_batch UNIQUE", table_body(SCHEMA, t))
                 continue
+            if t == "account_settings":    # schema 23 added the notification columns at the end
+                self.assertTrue(table_body(SCHEMA, t).startswith(table_body(MIGRATION9, t) + ","))
+                continue
             self.assertIsNotNone(table_body(SCHEMA, t), t)
             self.assertEqual(table_body(MIGRATION9, t), table_body(SCHEMA, t), t)
 
@@ -130,12 +135,13 @@ class SchemaFiles(unittest.TestCase):
     def test_version(self):
         def version(sql):
             return re.search(r"VALUES \('schema_version', '(\d+)'\)", sql).group(1)
-        self.assertEqual((version(SCHEMA), version(MIGRATION22), version(MIGRATION21), version(MIGRATION20), version(MIGRATION19),
+        self.assertEqual((version(SCHEMA), version(MIGRATION23), version(MIGRATION22), version(MIGRATION21), version(MIGRATION20), version(MIGRATION19),
                           version(MIGRATION18),
                           version(MIGRATION17), version(MIGRATION16), version(MIGRATION15), version(MIGRATION14),
                           version(MIGRATION13), version(MIGRATION12), version(MIGRATION11), version(MIGRATION10),
                           version(MIGRATION9), version(MIGRATION8), version(MIGRATION)),
-                         ("22", "22", "21", "20", "19", "18", "17", "16", "15", "14", "13", "12", "11", "10", "9", "8", "7"))
+                         ("23", "23", "22", "21", "20", "19", "18", "17", "16", "15", "14", "13", "12", "11", "10", "9", "8", "7"))
+        self.assertEqual(version(ROLLBACK23), "22")
         self.assertEqual(version(ROLLBACK22), "21")
         self.assertEqual(version(ROLLBACK21), "20")
         self.assertEqual(version(ROLLBACK20), "19")
@@ -394,6 +400,27 @@ def stage_tables(fn):
     for name, body in re.findall(r"CREATE TEMP TABLE IF NOT EXISTS stage_(\w+) \((.*?)\) ON COMMIT", fn, re.S):
         out[name] = [c.strip().split()[0] for c in body.split(",") if c.strip()]
     return out
+
+
+class Schema23(unittest.TestCase):
+    """Sign-in: the tables, the first user and the notification settings are the
+    same in schema.sql and the migration; the rollback removes them."""
+
+    def test_same_in_schema_and_migration(self):
+        for t in ("users", "sessions"):
+            self.assertIsNotNone(table_body(SCHEMA, t), t)
+            self.assertEqual(table_body(MIGRATION23, t), table_body(SCHEMA, t), t)
+            self.assertIn("DROP TABLE %s;" % t, ROLLBACK23)
+        for c in ("notify_emails", "notify_disk_min_gb"):
+            of_schema, of_migration = (re.search(r"%s\s+(\w[^\n]*NOT NULL DEFAULT [^\n]*CHECK \(.*\))[,;)]" % c, sql)
+                                       for sql in (SCHEMA, MIGRATION23))
+            self.assertEqual(of_schema.group(1).rstrip(")"), of_migration.group(1).rstrip(")"), c)
+            self.assertIn("DROP COLUMN %s" % c, ROLLBACK23)
+
+    def test_the_default_user_only_while_there_is_none(self):
+        a, b = (re.findall(r"INSERT INTO users .*?;", sql, re.S) for sql in (SCHEMA, MIGRATION23))
+        self.assertEqual((len(a), a), (1, b))
+        self.assertIn("WHERE NOT EXISTS (SELECT 1 FROM users)", a[0])
 
 
 if __name__ == "__main__":

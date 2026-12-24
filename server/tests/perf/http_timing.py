@@ -1,5 +1,7 @@
 """End-to-end request timing against the api, run INSIDE the api container
 (stdlib only; measure.sh pipes it into `docker compose exec -T api python -`).
+Reads rely on the automatic sign-in - TODO(lubos): a session when that goes
+(app/v2/auth.py AUTO_LOGIN_USER).
 
   python - cold PATH...        one request per path (the caller made the cache cold)
   python - warm N PATH...      one warm-up, then N requests per path: p50 / p95 / max

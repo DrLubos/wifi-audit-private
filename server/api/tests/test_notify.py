@@ -23,21 +23,26 @@ def sensor(**kw):
     return s
 
 
-class Config(unittest.TestCase):
-    def test_off_without_host_or_recipient(self):
-        self.assertIsNone(notify.config({}))
-        self.assertIsNone(notify.config({"NOTIFY_SMTP_HOST": "smtp.example.org"}))
-        self.assertIsNone(notify.config({"NOTIFY_TO": "me@example.org"}))
+def account(id_, emails, **kw):
+    return dict({"id": id_, "tz": "UTC", "notify_emails": emails, "sensor_offline_min": 15, "notify_disk_min_gb": 2.0}, **kw)
 
-    def test_defaults_and_lists(self):
-        c = notify.config({"NOTIFY_SMTP_HOST": "smtp.example.org", "NOTIFY_TO": "a@x.org, b@x.org",
-                           "NOTIFY_SMTP_USER": "u@x.org"})
-        self.assertEqual((c["port"], c["from"], c["to"], c["offline_min"], c["disk_min_gb"]),
-                         (587, "u@x.org", ["a@x.org", "b@x.org"], 15.0, 2.0))
+
+class Config(unittest.TestCase):
+    def test_off_without_host(self):
+        self.assertIsNone(notify.config({}))
+        self.assertIsNone(notify.config({"NOTIFY_SMTP_HOST": " "}))
+
+    def test_the_server_sends_the_account_says_to_whom_and_when(self):
+        c = notify.config({"NOTIFY_SMTP_HOST": "smtp.example.org", "NOTIFY_SMTP_USER": "u@x.org"})
+        self.assertEqual((c["port"], c["from"]), (587, "u@x.org"))
+        a = notify.for_account(c, account(1, ["a@x.org", "b@x.org"]))
+        self.assertEqual((a["host"], a["to"], a["offline_min"], a["disk_min_gb"]),
+                         ("smtp.example.org", ["a@x.org", "b@x.org"], 15, 2.0))
+        self.assertNotIn("to", c)
 
     def test_bad_number(self):
         with self.assertRaises(ValueError):
-            notify.config({"NOTIFY_SMTP_HOST": "h", "NOTIFY_TO": "t", "NOTIFY_SMTP_PORT": "x"})
+            notify.config({"NOTIFY_SMTP_HOST": "h", "NOTIFY_SMTP_PORT": "x"})
 
 
 class Conditions(unittest.TestCase):
@@ -141,6 +146,47 @@ class Send(unittest.TestCase):
         notify.send(dict(CFG, port=465), "test", "body", smtp=FakeSMTP)
         self.assertEqual(FakeSMTP.log[0], ("connect", "smtp.example.org", 465, True))
         self.assertNotIn(("starttls",), FakeSMTP.log)
+
+
+class FakeConn:
+    """execute() for the notifier's two queries: the accounts, the sensors of one."""
+
+    def __init__(self, accounts, sensors):
+        self.accounts, self.sensors = accounts, sensors
+
+    def execute(self, sql, params=None, prepare=None):
+        self.rows = self.accounts if params is None else self.sensors.get(params[0], [])
+        return self
+
+    def fetchall(self):
+        return self.rows
+
+
+class PerAccount(unittest.TestCase):
+    def setUp(self):
+        self.sent, self.send, self.free = [], notify.send, notify.box_free
+        notify.send = lambda cfg, subject, body: self.sent.append((tuple(cfg["to"]), subject))
+        notify.box_free = lambda: 100 * GB
+
+    def tearDown(self):
+        notify.send, notify.box_free = self.send, self.free
+
+    def test_each_account_hears_of_its_own_sensors(self):
+        silent = sensor(last_contact_at=NOW - timedelta(minutes=20))
+        conn = FakeConn([account(1, ["a@x.org"]), account(2, ["b@x.org"], sensor_offline_min=60), account(3, [])],
+                        {1: [silent], 2: [dict(silent, name="b1", last_capture_at=NOW)], 3: [dict(silent, name="c1")]})
+        n = notify.Notifier(CFG)
+        n.check(conn, NOW)
+        self.assertEqual(self.sent, [(("a@x.org",), "sensor pi-fri: no contact")])      # 2: its limit is 60 min; 3: nobody
+        # a recipient added while the condition is on hears of it, once
+        conn.accounts[2] = account(3, ["c@x.org"])
+        n.check(conn, NOW)
+        n.check(conn, NOW)
+        self.assertEqual(self.sent[1:], [(("c@x.org",), "sensor c1: no contact")])
+
+    def test_off_without_smtp(self):
+        notify.Notifier(None).check(None, NOW)              # reads nothing
+        self.assertEqual(self.sent, [])
 
 
 if __name__ == "__main__":

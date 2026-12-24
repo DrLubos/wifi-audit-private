@@ -17,6 +17,12 @@ SELECT st.ignore_random_bssid, st.suspicious_unallowed, st.managed_by_vendor, st
 FROM account_settings st
 WHERE st.account_id = %(account_id)s
 
+-- name: notifications
+SELECT st.notify_emails AS emails, st.notify_disk_min_gb AS disk_min_gb, st.sensor_offline_min AS offline_min,
+       st.updated_at
+FROM account_settings st
+WHERE st.account_id = %(account_id)s
+
 -- name: sensor_config
 -- Every capture configuration version of the account's sensors, newest
 -- first (the newest is the desired one; confirmed_at NULL = not applied yet).

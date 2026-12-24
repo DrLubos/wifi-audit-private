@@ -1,25 +1,25 @@
 """FastAPI dependencies and helpers of the v2 endpoints.
 
-The account comes from one place (get_account(): account 1 until login,
-PLAN.md 11.4). Filters: sensor=all|<name> (default all), range=24h|7d|30d
+The account comes from one place: get_session() reads the session cookie
+(auth.py, schema 23) and get_account() loads that user's account - without a
+session every endpoint is a 401. Filters: sensor=all|<name> (default all), range=24h|7d|30d
 (default 7d); an unknown value is a 422. Every response is built in Python
 from rows and serialized with json.dumps (timestamps as UTC ISO 8601 with a
 Z), guarded by the weak v2 ETag (cache.v2_etag): a matching If-None-Match is
 answered with 304, a body this URL got under the same tag is served from
 memory (respcache), both before the endpoint's queries run.
 
-Writes (PLAN.md 7.5): require_write() checks the bearer token against
-WRITE_TOKEN (auth.py); write_tx() is the one transaction of a write - its
+Writes (PLAN.md 7.5): require_write() wants a session opened with a
+password; write_tx() is the one transaction of a write - its
 audit_log rows and accounts.write_version + 1, so every ETag of the account
 changes with it.
 """
 
 import logging
-import os
 from contextlib import contextmanager
 from typing import Literal
 
-from fastapi import Header, HTTPException, Query, Request, Response
+from fastapi import Depends, HTTPException, Query, Request, Response
 from psycopg.types.json import Jsonb
 
 from .. import cache, db
@@ -27,11 +27,10 @@ from . import auth, periods, privacy, queries, respcache, shape, writes
 
 log = logging.getLogger("api.write")
 
-ACCOUNT_ID = 1
-
 Range = Literal["24h", "7d", "30d"]
 
 _Q = queries.load("context")
+_QA = queries.load("auth")
 
 
 @contextmanager
@@ -53,11 +52,43 @@ def run(conn, group_queries, query, /, **params):
     return conn.execute(group_queries[query], params, prepare=False).fetchall()
 
 
-def get_account():
-    """The account, its sensors (id, name, first/last poll, last capture) and
-    the versions of its ETags. 503 before the first refresh_rollups()."""
+def check_origin(request: Request):
+    """Every request that changes something comes from this site's own pages
+    (auth.same_origin()); 403 otherwise."""
+    if request.method not in ("GET", "HEAD", "OPTIONS") and not auth.same_origin(
+            request.headers.get("origin"), request.headers.get("host")):
+        raise HTTPException(status_code=403, detail="cross-site request refused")
+
+
+def find_session(request: Request):
+    """The signed-in user ({user_id, account_id, username, default_password,
+    auto}) or None. auto: nobody typed a password - the read-only automatic
+    sign-in."""
+    token = request.cookies.get(auth.COOKIE)
     with connection() as conn:
-        acc = conn.execute(_Q["account"], {"account_id": ACCOUNT_ID}, prepare=False).fetchone()
+        rows = run(conn, _QA, "session", token_hash=auth.token_hash(token)) if token else []
+        if rows:
+            return dict(rows[0], auto=False)
+        if auth.AUTO_LOGIN_USER is not None:      # TODO(lubos): remove with auth.AUTO_LOGIN_USER
+            for u in run(conn, _QA, "user", username=auth.AUTO_LOGIN_USER):
+                return {"user_id": u["user_id"], "account_id": u["account_id"], "username": u["username"],
+                        "default_password": u["default_password"], "auto": True}
+    return None
+
+
+def get_session(request: Request):
+    session = find_session(request)
+    if session is None:
+        raise HTTPException(status_code=401, detail="sign in first")
+    return session
+
+
+def get_account(session: dict = Depends(get_session)):
+    """The session's account, its sensors (id, name, first/last poll, last
+    capture) and the versions of its ETags. 503 before the first
+    refresh_rollups()."""
+    with connection() as conn:
+        acc = conn.execute(_Q["account"], {"account_id": session["account_id"]}, prepare=False).fetchone()
     if acc is None:
         raise HTTPException(status_code=503, detail="account not seeded (schema 9)")
     if acc["refreshed_at"] is None:
@@ -163,18 +194,12 @@ def account_head(acc):
 
 # --- writes (phase 5) ---------------------------------------------------------------------------
 
-def require_write(request: Request, authorization: str | None = Header(None)):
-    """The write token (auth.py): 403 when writes are disabled (no
-    WRITE_TOKEN on the server), 401 without the right token - logged with
-    the client address (the operator or an intruder, never a bystander)."""
-    status = auth.check(authorization, os.environ.get("WRITE_TOKEN", ""))
-    if status == auth.DISABLED:
-        raise HTTPException(status_code=403, detail="writes are disabled: no WRITE_TOKEN on the server")
-    if status != auth.OK:
-        log.warning("write token %s: %s %s from %s", status, request.method, request.url.path,
-                    request.client.host if request.client else "?")
-        raise HTTPException(status_code=401, detail="write token required",
-                            headers={"WWW-Authenticate": "Bearer"})
+def require_write(session: dict = Depends(get_session)):
+    """A session opened with a password: every write, and the reads that are
+    not for the automatic sign-in (the label exports, the e-mail addresses)."""
+    if session["auto"]:
+        raise HTTPException(status_code=401, detail="sign in with your password first")
+    return session
 
 
 class Audit:

@@ -1,9 +1,10 @@
 """/api/v2/settings - the stored configuration (Settings and SettingsSensors
-boards) and, from phase 5, its writes (PLAN.md 7.5; the write token,
+boards) and, from phase 5, its writes (PLAN.md 7.5; a signed-in user,
 deps.require_write; one transaction with audit_log rows and
 accounts.write_version + 1, deps.write_tx).
 
-Reads: networks, classification, detectors, sensors (capture
+Reads: networks, classification, detectors, notifications (who gets the
+e-mails - for a signed-in user only, the addresses are personal), sensors (capture
 configuration versions, details, the adapter, the history with its data
 boundaries).
 Writes: the networks (the whole list from the Networks tab; one new network;
@@ -188,6 +189,34 @@ def put_detectors(body: dict = Body(...), acc=Depends(deps.get_account)):
     sensor events are re-derived); the batch detectors still take their
     command-line options (they read these in a later step)."""
     return _put_settings(acc, body, writes.parse_detectors, DETECTORS, "detectors_update", "settings.detectors")
+
+
+def _notifications(conn, acc):
+    st = deps.run(conn, _Q, "notifications", account_id=acc["id"])[0]
+    return dict(st, updated_at=iso(st["updated_at"]))
+
+
+@router.get("/notifications", dependencies=[Depends(deps.require_write)])
+def notifications(request: Request, acc=Depends(deps.get_account)):
+    """The recipients of the notification e-mails and the disk alarm (schema
+    23). offline_min is the sensor-offline time of the Detectors tab."""
+    return _read(request, acc, lambda conn: _notifications(conn, acc))
+
+
+@router.put("/notifications", dependencies=[Depends(deps.require_write)])
+def put_notifications(body: dict = Body(...), acc=Depends(deps.get_account)):
+    """The whole list. The audit row counts the addresses, it does not keep
+    them: a removed address is gone."""
+    new = deps.invalid(writes.parse_notifications, body)
+    with deps.write_tx(acc) as (conn, audit):
+        old = _notifications(conn, acc)
+        if (old["emails"], old["disk_min_gb"]) != (new["emails"], new["disk_min_gb"]):
+            deps.run(conn, _QW, "notifications_update", account_id=acc["id"], **new)
+            audit("settings.notifications", "account:%d" % acc["id"],
+                  {"emails": len(old["emails"]), "disk_min_gb": old["disk_min_gb"]},
+                  {"emails": len(new["emails"]), "disk_min_gb": new["disk_min_gb"]})
+    with deps.connection() as conn:
+        return deps.written(_notifications(conn, acc))
 
 
 @router.get("/sensors")

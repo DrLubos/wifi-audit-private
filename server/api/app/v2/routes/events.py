@@ -137,7 +137,7 @@ def _csv_response(name, query, build, acc):
 @router.get("/export/labels.csv", dependencies=[Depends(deps.require_write)])
 def export_labels(acc=Depends(deps.get_account)):
     """The RQ2 dataset: every event with its current outcome and reason (open =
-    not judged yet). Behind the write token (the labels are research data)."""
+    not judged yet). For a signed-in user (the labels are research data)."""
     return _csv_response("labels", "export_labels", export.labels_csv, acc)
 
 

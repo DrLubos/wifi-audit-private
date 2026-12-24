@@ -3,8 +3,13 @@ sensor stops uploading or capturing, when a disk runs low, and
 ops/backup_nightly.sh when the nightly backup fails. Standard library only
 (smtplib; tests/test_notify.py).
 
-Configuration from the environment (server/.env, passed by compose to the
-refresher); without NOTIFY_SMTP_HOST and NOTIFY_TO nothing is sent:
+Who gets the mails and when a condition is an alarm belongs to the account
+(account_settings, schema 23; Settings > Notifications and Detectors) and is
+read before every check: notify_emails, sensor_offline_min (no contact / no
+capture for this long), notify_disk_min_gb (free space on the box or the
+sensor). How a mail leaves the server is the server's own configuration
+(server/.env, passed by compose to the refresher); without NOTIFY_SMTP_HOST,
+or for an account without recipients, nothing is sent:
 
   NOTIFY_SMTP_HOST      SMTP server, e.g. smtp.gmail.com
   NOTIFY_SMTP_PORT      587 (STARTTLS, default) or 465 (TLS from the start).
@@ -12,9 +17,6 @@ refresher); without NOTIFY_SMTP_HOST and NOTIFY_TO nothing is sent:
   NOTIFY_SMTP_USER      login (a Gmail address with an app password, ...)
   NOTIFY_SMTP_PASSWORD
   NOTIFY_FROM           sender; default NOTIFY_SMTP_USER
-  NOTIFY_TO             recipient(s), comma-separated
-  NOTIFY_OFFLINE_MIN    no contact / no capture for this long is an alarm (15)
-  NOTIFY_DISK_MIN_GB    free space below this on the box or the sensor (2)
 
 A message names the sensor, times and sizes only - never an SSID or a MAC
 (the privacy rule). One mail when a condition starts and one when it ends;
@@ -23,6 +25,9 @@ restart must not hide an outage). At most MAX_PER_DAY mails a day.
 
     python -m app.notify --subject "..." --body "..."     # one mail (backup_nightly.sh)
     python -m app.notify --test                           # a test mail
+
+Both go to the recipients of every account; they need the database, so a
+failed backup because the database is down is not mailed.
 """
 
 import argparse
@@ -45,22 +50,24 @@ GB = 1024 ** 3
 
 
 def config(env=None):
-    """The SMTP configuration, or None when notifications are off."""
+    """The SMTP configuration, or None when the server sends no mail."""
     env = os.environ if env is None else env
-    host, to = (env.get("NOTIFY_SMTP_HOST") or "").strip(), (env.get("NOTIFY_TO") or "").strip()
-    if not host or not to:
+    host = (env.get("NOTIFY_SMTP_HOST") or "").strip()
+    if not host:
         return None
     user = (env.get("NOTIFY_SMTP_USER") or "").strip()
     try:
         port = int(env.get("NOTIFY_SMTP_PORT") or 587)
-        offline = float(env.get("NOTIFY_OFFLINE_MIN") or 15)
-        disk = float(env.get("NOTIFY_DISK_MIN_GB") or 2)
     except ValueError as e:
-        raise ValueError("notify: a NOTIFY_* number is invalid: %s" % e)
+        raise ValueError("notify: NOTIFY_SMTP_PORT is invalid: %s" % e)
     return {"host": host, "port": port, "user": user, "password": env.get("NOTIFY_SMTP_PASSWORD") or "",
-            "from": (env.get("NOTIFY_FROM") or user).strip(),
-            "to": [a.strip() for a in to.split(",") if a.strip()],
-            "offline_min": offline, "disk_min_gb": disk}
+            "from": (env.get("NOTIFY_FROM") or user).strip()}
+
+
+def for_account(smtp, acc):
+    """The configuration of one account's mails: the server's SMTP and the account's settings."""
+    return dict(smtp, to=list(acc["notify_emails"]), offline_min=acc["sensor_offline_min"],
+                disk_min_gb=acc["notify_disk_min_gb"])
 
 
 def message(cfg, subject, body):
@@ -170,12 +177,15 @@ class Tracker:
         return n
 
 
+_ACCOUNTS = (
+    "SELECT a.id, a.tz, st.notify_emails, st.sensor_offline_min, st.notify_disk_min_gb "
+    "FROM accounts a JOIN account_settings st ON st.account_id = a.id ORDER BY a.id")
 _SENSORS = (
-    "SELECT s.name, a.tz, st.last_contact_at, ss.last_capture_at, "
+    "SELECT s.name, st.last_contact_at, ss.last_capture_at, "
     "       (st.heartbeat ->> 'disk_free_bytes')::bigint AS disk_free_bytes, "
     "       discard_active(s.id) IS NOT NULL AS discarding "
-    "FROM sensor_status st JOIN sensors s ON s.id = st.sensor_id JOIN accounts a ON a.id = s.account_id "
-    "LEFT JOIN sensor_summary ss ON ss.sensor_id = s.id ORDER BY s.id")
+    "FROM sensor_status st JOIN sensors s ON s.id = st.sensor_id "
+    "LEFT JOIN sensor_summary ss ON ss.sensor_id = s.id WHERE s.account_id = %s ORDER BY s.id")
 
 
 def box_free(path="/"):
@@ -187,24 +197,40 @@ def box_free(path="/"):
 
 
 class Notifier:
-    """The refresher's notification step: one check per round, never raises."""
+    """The refresher's notification step: one check per round, never raises.
+    One Tracker per account that has recipients."""
 
-    def __init__(self, cfg):
-        self.cfg, self.tracker = cfg, Tracker()
+    def __init__(self, smtp):
+        self.smtp, self.trackers = smtp, {}
 
     def check(self, conn, now=None):
-        if self.cfg is None:
+        if self.smtp is None:
             return
         now = now or datetime.now(timezone.utc)
         try:
-            rows = conn.execute(_SENSORS, prepare=False).fetchall()
-            tz = rows[0]["tz"] if rows else "UTC"
-            self.tracker.update(conditions(rows, box_free(), now, self.cfg, tz), now)
-            n = self.tracker.flush(now, lambda subject, body: send(self.cfg, subject, body))
-            if n:
-                log.info("notify: %d mail(s) sent, %d condition(s) on", n, len(self.tracker.active))
+            for acc in conn.execute(_ACCOUNTS, prepare=False).fetchall():
+                self._check_account(conn, acc, now)
         except Exception as e:                      # a notification must never stop a refresh
             log.warning("notify: check failed: %s", e)
+
+    def _check_account(self, conn, acc, now):
+        if not acc["notify_emails"]:
+            self.trackers.pop(acc["id"], None)      # recipients added later hear of what is on then
+            return
+        cfg, tracker = for_account(self.smtp, acc), self.trackers.setdefault(acc["id"], Tracker())
+        rows = conn.execute(_SENSORS, (acc["id"],), prepare=False).fetchall()
+        tracker.update(conditions(rows, box_free(), now, cfg, acc["tz"]), now)
+        n = tracker.flush(now, lambda subject, body: send(cfg, subject, body))
+        if n:
+            log.info("notify: account %d: %d mail(s) sent, %d condition(s) on", acc["id"], n, len(tracker.active))
+
+
+def recipients():
+    """The recipients of every account, each once (a mail about the server itself)."""
+    import psycopg                                  # only here: the rest runs without the database driver
+    with psycopg.connect(os.environ["DATABASE_URL"], connect_timeout=10) as conn:
+        rows = conn.execute("SELECT notify_emails FROM account_settings ORDER BY account_id").fetchall()
+    return list({e.lower(): e for (emails,) in rows for e in emails}.values())
 
 
 def main(argv=None):
@@ -216,12 +242,16 @@ def main(argv=None):
     args = ap.parse_args(argv)
     cfg = config()
     if cfg is None:
-        print("notify: off (NOTIFY_SMTP_HOST / NOTIFY_TO not set) - nothing sent", file=sys.stderr)
+        print("notify: off (NOTIFY_SMTP_HOST not set) - nothing sent", file=sys.stderr)
         return 0
     if args.test:
         args.subject, args.body = "test", "A test mail from the wifi-audit server: notifications work."
     if not args.subject:
         ap.error("--subject (or --test) is required")
+    cfg["to"] = recipients()
+    if not cfg["to"]:
+        print("notify: no recipients (Settings > Notifications) - nothing sent", file=sys.stderr)
+        return 0
     send(cfg, args.subject, args.body)
     print("notify: sent to %s" % ", ".join(cfg["to"]), file=sys.stderr)
     return 0

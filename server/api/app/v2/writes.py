@@ -273,6 +273,29 @@ def parse_detectors(body):
     return out
 
 
+# --- notifications (schema 23) ------------------------------------------------------------------
+
+EMAILS_MAX = 20
+# one plain address: no display name, no list, nothing that could end a mail header
+_EMAIL = re.compile(r"[A-Za-z0-9.!#$%&'*+/=?^_`{|}~-]{1,64}@(?:[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?\.)+[A-Za-z]{2,63}")
+
+
+def parse_notifications(body):
+    """{emails: [...], disk_min_gb} -> the values to store; the order stays,
+    an address given twice (in any case) is kept once."""
+    emails = body.get("emails")
+    if not isinstance(emails, list) or not all(isinstance(e, str) for e in emails):
+        raise Invalid("emails: a list of addresses")
+    out = {}
+    for e in (e.strip() for e in emails):
+        if len(e) > 254 or not _EMAIL.fullmatch(e):
+            raise Invalid("emails: %r is not an e-mail address" % e[:80])
+        out.setdefault(e.lower(), e)
+    if len(out) > EMAILS_MAX:
+        raise Invalid("emails: at most %d addresses" % EMAILS_MAX)
+    return {"emails": list(out.values()), "disk_min_gb": _num(body, "disk_min_gb", 0.1, 1000)}
+
+
 # --- sensors ------------------------------------------------------------------------------------
 
 SENSOR_NAME = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,39}$")

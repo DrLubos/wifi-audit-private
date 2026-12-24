@@ -123,8 +123,6 @@ def sensors(request: Request, acc=Depends(deps.get_account)):
         "account": deps.account_head(acc),
         "latest_data": iso(max(last_polls)) if last_polls else None,
         "offline_after_min": acc["offline_min"],
-        # write endpoints come with phase 5 (WRITE_TOKEN); until then locked
-        "write": {"enabled": False},
         "sensors": out,
     }
     return deps.respond(body, tag)

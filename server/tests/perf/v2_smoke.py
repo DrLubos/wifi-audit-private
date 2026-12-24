@@ -1,12 +1,14 @@
 """Smoke test of the /api/v2 endpoints, run INSIDE the api container after a
 deploy (stdlib + the deployed app.v2.privacy; measure.sh MODE=v2 pipes it into
 `docker compose exec -T api python - <BSSID,BSSID,...>`). Read-only GETs, and
-writes only without (or with a wrong) token, which the api refuses before it
-reads the body - nothing is written:
+writes only without a session (or with an unknown one), which the api refuses
+before it reads the body - nothing is written. The reads rely on the automatic
+sign-in (app/v2/auth.py AUTO_LOGIN_USER) - TODO(lubos): give this script a
+session when that goes:
 
 - every endpoint answers 200 with JSON (and the documented 404 / 422 cases);
-- every write endpoint refuses a request without the token (401, or 403 when
-  WRITE_TOKEN is not set);
+- every write endpoint, and every read that is for a signed-in user only,
+  refuses a request without a session and with an unknown one (401);
 - the ingest (/api/ingest/v1, docs/live-upload.md) refuses a request without
   a token, with a malformed one and with an unknown one (401; 503 while
   INGEST_ENABLED=0), and an oversized body (413) - nothing is merged;
@@ -24,7 +26,7 @@ import urllib.parse
 import urllib.request
 
 sys.path.insert(0, "/app")
-from app.v2 import privacy  # noqa: E402
+from app.v2 import auth, privacy  # noqa: E402
 
 BASE = "http://127.0.0.1:8000/api/v2"
 INGEST = "http://127.0.0.1:8000/api/ingest/v1"
@@ -42,7 +44,7 @@ def get(path, headers=None):
 def send(method, path, token=None):
     headers = {"Content-Type": "application/json"}
     if token:
-        headers["Authorization"] = "Bearer " + token
+        headers["Cookie"] = "%s=%s" % (auth.COOKIE, token)
     req = urllib.request.Request(BASE + path, data=b"{}", method=method, headers=headers)
     try:
         with urllib.request.urlopen(req, timeout=60) as r:
@@ -51,14 +53,15 @@ def send(method, path, token=None):
         return e.code
 
 
-WRITES = (("POST", "/auth/check"), ("PUT", "/settings/networks"), ("POST", "/settings/networks"),
+WRITES = (("PUT", "/auth/password"), ("GET", "/settings/notifications"), ("PUT", "/settings/notifications"),
+          ("PUT", "/settings/networks"), ("POST", "/settings/networks"),
           ("POST", "/settings/networks/1/allowed"), ("PUT", "/settings/classification"),
           ("PUT", "/settings/detectors"), ("POST", "/settings/sensors"), ("PUT", "/settings/sensors/pi-fri"),
           ("POST", "/settings/sensors/pi-fri/hardware-change"), ("POST", "/events/1/status"), ("POST", "/events/status"),
           ("PUT", "/aps/EC:58:EA:55:88:FC/classification"), ("PUT", "/aps/EC:58:EA:55:88:FC/note"),
           ("POST", "/settings/sensors/new"), ("DELETE", "/settings/sensors/pi-fri?confirm=pi-fri"),
           ("POST", "/settings/sensors/pi-fri/discard"), ("DELETE", "/settings/sensors/pi-fri/discard"),   # schema 20
-          ("GET", "/events/export/labels.csv"), ("GET", "/events/export/label-history.csv"))   # reads, but token-gated
+          ("GET", "/events/export/labels.csv"), ("GET", "/events/export/label-history.csv"))   # reads, but not for everyone
 
 
 def ingest(path, token=None, body=b"{}"):
@@ -174,12 +177,12 @@ def main(argv):
     for t in ("networks", "classification", "detectors", "sensors"):
         check("/settings/%s" % t)
     for method, path in WRITES:
-        for token in (None, "not-the-write-token-0000"):
+        for token in (None, "not-a-session-0000"):
             code = send(method, path, token)
-            ok = code in (401, 403)
-            print("%-4s %3d %s %s (%s token)" % ("ok" if ok else "FAIL", code, method, path, "a wrong" if token else "no"))
+            ok = code == 401
+            print("%-4s %3d %s %s (%s session)" % ("ok" if ok else "FAIL", code, method, path, "an unknown" if token else "no"))
             if not ok:
-                failures.append("%s %s accepted without the token (%d)" % (method, path, code))
+                failures.append("%s %s accepted without a session (%d)" % (method, path, code))
     for path in ("/batch", "/heartbeat"):
         for label, token, body, want in (("no token", None, b"{}", (401, 503)),
                                          ("a malformed token", "not-a-token", b"{}", (401, 503)),

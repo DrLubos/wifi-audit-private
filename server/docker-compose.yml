@@ -70,9 +70,6 @@ services:
       # One secret, one place: derived from the values above unless .env sets
       # DATABASE_URL explicitly (needed if the password contains @ : / %).
       DATABASE_URL: "${DATABASE_URL:-postgresql://${POSTGRES_USER}:${POSTGRES_PASSWORD}@db:5432/${POSTGRES_DB}}"
-      # dashboard v2 writes (Settings, labels, classification): the bearer token
-      # of every write endpoint; empty or unset = writes disabled (403)
-      WRITE_TOKEN: "${WRITE_TOKEN:-}"
       # sensor ingest (/api/ingest/v1, docs/live-upload.md): per-sensor tokens
       # in the database (ops/sensor_token.sh); 0 = every ingest route 503, the
       # sensors keep their data and retry
@@ -99,8 +96,9 @@ services:
   # waits max(REFRESH_INTERVAL_S, 4 x the last round) - at most a fifth of the
   # core. Built with the api (`docker compose build api`).
   # Since 2026-11-16 also the e-mail notifications (app/notify.py; off without
-  # NOTIFY_SMTP_HOST and NOTIFY_TO) and the nightly batch detectors (04:00-06:00
-  # local, REFRESH_DETECTORS; empty = off) - detection/ is mounted for them.
+  # NOTIFY_SMTP_HOST, the recipients are in the account's settings) and the
+  # nightly batch detectors (04:00-06:00 local, REFRESH_DETECTORS; empty =
+  # off) - detection/ is mounted for them.
   refresher:
     image: wifi-audit-api
     restart: unless-stopped
@@ -113,9 +111,6 @@ services:
       NOTIFY_SMTP_USER: "${NOTIFY_SMTP_USER:-}"
       NOTIFY_SMTP_PASSWORD: "${NOTIFY_SMTP_PASSWORD:-}"
       NOTIFY_FROM: "${NOTIFY_FROM:-}"
-      NOTIFY_TO: "${NOTIFY_TO:-}"
-      NOTIFY_OFFLINE_MIN: "${NOTIFY_OFFLINE_MIN:-15}"
-      NOTIFY_DISK_MIN_GB: "${NOTIFY_DISK_MIN_GB:-2}"
     volumes:
       - ./detection:/app/detection:ro
     entrypoint: ["python", "-m", "app.refresher"]

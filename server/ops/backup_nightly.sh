@@ -14,7 +14,8 @@ cd "$(dirname "$0")/.."
 KEEP="${KEEP:-7}"
 
 # A failed run sends an e-mail (api/app/notify.py, through the api image; it
-# sends nothing while NOTIFY_SMTP_HOST / NOTIFY_TO are empty in .env).
+# sends nothing while NOTIFY_SMTP_HOST is empty in .env or the settings name
+# no recipient).
 notify_failure() {
   local rc=$?
   [[ $rc -eq 0 ]] && return 0

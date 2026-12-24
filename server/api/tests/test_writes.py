@@ -225,5 +225,24 @@ class Hardware(unittest.TestCase):
                 w.parse_sensor_meta(bad, need_name=True)
 
 
+class Notifications(unittest.TestCase):
+    def test_addresses(self):
+        out = w.parse_notifications({"emails": [" b@x.org ", "a@x.org", "B@x.org"], "disk_min_gb": 2})
+        self.assertEqual(out, {"emails": ["b@x.org", "a@x.org"], "disk_min_gb": 2.0})
+        self.assertEqual(w.parse_notifications({"emails": [], "disk_min_gb": 0.5})["emails"], [])
+
+    def test_refused(self):
+        for bad in ("", "a", "a@b", "a@b.sk, c@d.sk", "A <a@b.sk>", "a@b.sk\nBcc: c@d.sk", "a b@c.sk", "a@-b.sk",
+                    "a@" + "b." * 130 + "sk"):
+            with self.assertRaises(w.Invalid, msg=repr(bad)):
+                w.parse_notifications({"emails": [bad], "disk_min_gb": 2})
+        for body in ({"disk_min_gb": 2}, {"emails": "a@x.org", "disk_min_gb": 2}, {"emails": [1], "disk_min_gb": 2},
+                     {"emails": []}, {"emails": [], "disk_min_gb": 0}, {"emails": [], "disk_min_gb": float("nan")},
+                     {"emails": ["u%d@x.org" % i for i in range(21)], "disk_min_gb": 2}):
+            with self.assertRaises(w.Invalid, msg=repr(body)):
+                w.parse_notifications(body)
+
+
+
 if __name__ == "__main__":
     unittest.main()

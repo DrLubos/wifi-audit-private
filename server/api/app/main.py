@@ -3,9 +3,9 @@
 Every route lives under /api: Caddy proxies /api/* to this container with the
 path unchanged, everything else is the React app. The health endpoint and the
 dashboard endpoints (/api/v2, v2/: the reads of docs/dashboard-v2/PLAN.md
-section 7.3 and the token-gated writes of 7.5) and the sensor ingest
-(/api/ingest/v1, ingest/: docs/live-upload.md - per-sensor tokens, never the
-write token). The first dashboard's endpoints (/api/overview, /aps,
+section 7.3 and the writes of 7.5, all behind the sign-in of v2/auth.py)
+and the sensor ingest (/api/ingest/v1, ingest/: docs/live-upload.md -
+per-sensor tokens, never a user's session). The first dashboard's endpoints (/api/overview, /aps,
 /alerts, /findings, /detections) were removed in phase 5c.
 """
 

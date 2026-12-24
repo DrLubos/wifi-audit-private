@@ -121,13 +121,16 @@ CREATE TABLE IF NOT EXISTS schema_meta (
 --    per AP (hist_percentile_cont()) instead of sorting the whole history
 --    twice: ~50 min and gigabytes of temporary files before, the box ran out
 --    of disk and 503'd the api (ops/migrate_schema22.sh)
-INSERT INTO schema_meta (key, value) VALUES ('schema_version', '22')
+-- 23: sign-in - users and sessions (api/app/v2/auth.py) instead of the
+--    WRITE_TOKEN of .env; the recipients of the notification e-mails and the
+--    disk alarm move from .env to account_settings (ops/migrate_schema23.sh)
+INSERT INTO schema_meta (key, value) VALUES ('schema_version', '23')
   ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value;
 
 -- --- accounts and sensors ------------------------------------------------------------
 
--- The account the dashboard shows (schema 9). One today; the api takes it from
--- one place (deps.get_account) so login can replace that later. tz sets the
+-- An account owns sensors, networks, settings and events (schema 9); its users
+-- sign in to it (schema 23) and the api takes it from the session. tz sets the
 -- dashboard's bucket and day boundaries; it must have whole-hour offsets, so
 -- every bucket edge is a UTC hour.
 CREATE TABLE IF NOT EXISTS accounts (
@@ -140,6 +143,37 @@ INSERT INTO accounts (id, name) VALUES (1, 'Account') ON CONFLICT DO NOTHING;
 SELECT setval(pg_get_serial_sequence('accounts', 'id'), (SELECT max(id) FROM accounts));
 COMMENT ON TABLE accounts IS
   'The account the dashboard shows (schema 9): name, time zone of its buckets, write version for the ETags.';
+
+-- The people who sign in to the dashboard (schema 23; api/app/v2/auth.py).
+-- A user belongs to one account and sees and changes that account only.
+-- password_hash: scrypt with its parameters and salt, never a password.
+-- password_changed_at NULL: still the password the user was created with.
+CREATE TABLE IF NOT EXISTS users (
+  id                  serial PRIMARY KEY,
+  account_id          integer NOT NULL REFERENCES accounts(id),
+  username            text NOT NULL,
+  password_hash       text NOT NULL,
+  created_at          timestamptz NOT NULL DEFAULT now(),
+  password_changed_at timestamptz,
+  last_login_at       timestamptz);
+CREATE UNIQUE INDEX IF NOT EXISTS users_username ON users (lower(username));
+
+-- Open sessions: the SHA-256 of the cookie's random token, never the token.
+-- Expired rows are deleted at the next sign-in.
+CREATE TABLE IF NOT EXISTS sessions (
+  token_hash bytea PRIMARY KEY CHECK (length(token_hash) = 32),
+  user_id    integer NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  created_at timestamptz NOT NULL DEFAULT now(),
+  expires_at timestamptz NOT NULL);
+CREATE INDEX IF NOT EXISTS sessions_user ON sessions (user_id);
+
+-- The first user, only while there is none (re-applying this file never
+-- brings the default back once a user exists).
+-- TODO(lubos): the password is the user name. Change it in Settings > Account
+-- before the app is used for real.
+INSERT INTO users (account_id, username, password_hash)
+SELECT 1, 'lubos', 'scrypt$16384$8$1$633d98f1b4e6a50f38f2b8adf0beb8c1$f0e34eb5ccaee9cbd674972710069a9856b558351e939487f7475ced757d049b'
+WHERE NOT EXISTS (SELECT 1 FROM users);
 
 CREATE TABLE IF NOT EXISTS sensors (
   id          serial PRIMARY KEY,
@@ -549,7 +583,11 @@ CREATE TABLE IF NOT EXISTS account_settings (
   evil_twin_min_db     real NOT NULL DEFAULT 8,
   evil_twin_guard_s    integer NOT NULL DEFAULT 0,
   sensor_offline_min   integer NOT NULL DEFAULT 15,
-  updated_at           timestamptz NOT NULL DEFAULT now());
+  updated_at           timestamptz NOT NULL DEFAULT now(),
+  -- notification e-mails (schema 23; api/app/notify.py). When a sensor counts
+  -- as silent is sensor_offline_min, the same as for the sensor events.
+  notify_emails        text[] NOT NULL DEFAULT '{}' CHECK (cardinality(notify_emails) <= 20),
+  notify_disk_min_gb   real NOT NULL DEFAULT 2 CHECK (notify_disk_min_gb > 0));
 INSERT INTO account_settings (account_id) VALUES (1) ON CONFLICT DO NOTHING;
 
 -- Managed (operator's own, checked against a policy) and friendly (someone

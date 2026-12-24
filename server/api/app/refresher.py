@@ -25,7 +25,8 @@ it inserted; ingest_merge()) instead of refreshing per request. Each round:
 2. refresh_contact_periods() for every sensor that ever uploaded
    ('unreachable' annotations from heartbeat gaps);
 3. the e-mail notifications (app/notify.py: a sensor without contact or
-   capture, a disk running low; off without NOTIFY_SMTP_HOST / NOTIFY_TO);
+   capture, a disk running low; to the recipients of the account's settings,
+   off without NOTIFY_SMTP_HOST);
 4. once a night at 03:30 in the account's time zone, refresh_ap_baselines();
 5. once a night between 04:00 and 06:00 local time, the batch detectors
    (REFRESH_DETECTORS, default deauth-flood,evil-twin; empty = off) over
@@ -291,7 +292,7 @@ def main():
     _notifier = notify.Notifier(cfg)
     log.info("refresher start: interval=%ss duty factor=%s baselines=%s detectors=%s notify=%s", INTERVAL_S,
              rs.DUTY_FACTOR, BASELINES, ",".join(DETECTORS) or "off",
-             "off" if cfg is None else "on (%d recipient(s))" % len(cfg["to"]))
+             "off" if cfg is None else "on")
     conn, baseline_dates, detect_dates = None, {}, {}
     while not _stop:
         try:
