@@ -231,7 +231,7 @@ Conventions for the stack:
     `sensor_annotations`; refusals, rollbacks and failures are never
     re-delivered unless retried; `polls.config_version` per poll.
   - **Discard mode (schema 20, 2026-11-12; `docs/discard-mode.md`):** a
-    per-sensor window (Settings -> Sensors, write token, required note, end
+    per-sensor window (Settings -> Sensors, signed in, required note, end
     at most 24 h ahead, default 6 h; it switches itself off - `until` decides
     in the ingest, the refresher's step 0 `discard_close_expired()` records
     it) in which `/api/ingest/v1/batch` validates and answers 200 but stores
@@ -245,7 +245,7 @@ Conventions for the stack:
     the seq series must call `sensor_excluded()` / `discarded_seqs()` too.
     Fixture tests that run `refresh_sensor_periods()` / `ingest_merge()`
     copy the two tables (else they read the live windows). Turning it on or
-    off is the developer's: a write with the token (Claude never sends one).
+    off is the developer's: an authorized write (Claude never sends one).
   - **Backups:** `ops/backup_nightly.sh` runs `backup.sh` (KEEP 7) at 01:05 UTC
     from the box user's crontab (`ops/backup_cron.sh`) and writes
     `<dump>.sha256` + `backups/LATEST`, and mails when it fails; the developer
@@ -255,11 +255,15 @@ Conventions for the stack:
     restores a dump into the scratch database, compares it with the live one
     and drops it (README "Restore test").
   - **E-mail notifications (2026-11-16, `api/app/notify.py`):** the refresher
-    mails when a sensor has no contact or no capture for `NOTIFY_OFFLINE_MIN`
-    (15) minutes or a disk (box or sensor) has less than `NOTIFY_DISK_MIN_GB`
+    mails when a sensor has no contact or no capture for `sensor_offline_min`
+    (15) minutes or a disk (box or sensor) has less than `notify_disk_min_gb`
     (2) free - one mail at the start, one at the end; the nightly backup mails
-    when it fails. SMTP settings are `NOTIFY_*` secrets in `.env` (the
-    developer's; off while empty). A message names the sensor, times and sizes
+    when it fails. The recipients and both limits are the
+    account's (Settings > Notifications / Detectors; `account_settings`,
+    schema 23); the SMTP account is the server's, `NOTIFY_SMTP_*` secrets in
+    `.env` (the developer's; off while empty). Security events are not mailed
+    yet; how mail is sent (maybe its own container) is the developer's open
+    decision. A message names the sensor, times and sizes
     only - never an SSID or a MAC.
   - **The sensor's Kismet release (2026-11-16):** uploader 1.5 reports the
     installed version in the heartbeat (`kismet_version`, kept in
@@ -268,14 +272,25 @@ Conventions for the stack:
     (`../wifi-sensor/kismet/README.md`).
   - **Disk:** the numbers and the retention decision due before ~February 2027
     are in `docs/disk-retention.md`.
-  - **Writes (phase 5):** every write endpoint needs `WRITE_TOKEN` (`.env`,
-    passed by compose; empty = writes disabled) and runs in
+  - **Sign-in (schema 23, 2026-12-24; `app/v2/auth.py`, SPEC section 8):**
+    `users` (scrypt) and `sessions` (SHA-256 of an HttpOnly cookie's token)
+    replaced `WRITE_TOKEN`. The account of a request comes from its session:
+    every `/api/v2` route depends on `deps.get_account()` or
+    `get_session()`, every write (and every read of personal data) on
+    `deps.require_write` (`tests/test_auth.py` checks the routes).
+    `AUTO_LOGIN_USER` signs visitors in read only and the first user has a
+    default password: both `TODO(lubos)`, the developer removes them.
+    Per-account configuration goes into the database, only the server's own
+    into `.env`.
+  - **Writes (phase 5):** every write endpoint needs a session opened with a
+    password and runs in
     `deps.write_tx()` (audit_log rows, `accounts.write_version + 1`); the
     bodies are validated in `app/v2/writes.py`, the write SQL is
     `app/v2/sql/writes.sql` (never in a read group: the perf tool would
-    EXPLAIN ANALYZE it). Claude never sends an authorized write to the box -
-    the token stays with the developer; `v2_smoke.py` sends writes only
-    without or with a wrong token (refused before any handler runs).
+    EXPLAIN ANALYZE it). Claude never signs in to the box or sends an
+    authorized write - that stays with the developer; `v2_smoke.py` sends
+    writes only without a session or with an unknown one (refused before any
+    handler runs).
   - **API v2 (`/api/v2`, `api/app/v2/`, PLAN.md section 7):** the SQL lives in
     `app/v2/sql/<group>.sql` as named statements (`-- name: x`, psycopg
     `%(param)s`, fragments `{{_x}}`), never inline; `tests/perf/ep_v2.py`

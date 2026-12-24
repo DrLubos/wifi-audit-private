@@ -12,7 +12,7 @@ does not upload the test's polls again.
 
 ## Turning it on and off
 
-**Settings -> Sensors -> Discard mode** (write token unlocked):
+**Settings -> Sensors -> Discard mode** (signed in):
 
 - **Turn on…** - a required note (what the test is) and an end: after 1-24 h
   (default 6 h) or at a given local time, at most 24 h ahead. It switches
@@ -26,14 +26,16 @@ polls discarded so far and the note, with a link back to the card. The
 sensor's status reads **Discard mode · not stored** instead of online /
 not capturing (unreachable stays unreachable).
 
-The same through the api (the write token from the server's `.env`):
+The same through the api (`read` asks for the password; the session is in
+`jar`, delete it afterwards):
 
 ```
-curl -X POST -H "Authorization: Bearer $WRITE_TOKEN" -H "Content-Type: application/json" \
-     -d '{"note": "PoE power measurement in the lab", "duration_h": 6}' \
-     https://34-42-184-97.sslip.io/api/v2/settings/sensors/pi-fri/discard
-curl -X DELETE -H "Authorization: Bearer $WRITE_TOKEN" \
-     https://34-42-184-97.sslip.io/api/v2/settings/sensors/pi-fri/discard
+API=https://34-42-184-97.sslip.io/api/v2
+read -rs PW; printf '{"username": "lubos", "password": "%s"}' "$PW" \
+  | curl -c jar -H "Content-Type: application/json" -d @- $API/auth/login
+curl -b jar -X POST -H "Content-Type: application/json" \
+     -d '{"note": "PoE power measurement in the lab", "duration_h": 6}' $API/settings/sensors/pi-fri/discard
+curl -b jar -X DELETE $API/settings/sensors/pi-fri/discard
 ```
 
 `until` (an ISO time with a zone) can replace `duration_h`. A second start

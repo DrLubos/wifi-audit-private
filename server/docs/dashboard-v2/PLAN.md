@@ -1841,8 +1841,12 @@ scope; Caddy `flush_interval -1` on that route.
 
 ### 11.4 Login
 
-`users`, `sessions`, membership per account; `deps.get_account()` reads the
-session instead of returning account 1; the write token is retired.
+Built 2026-12-24 (schema 23, SPEC section 8): `users` (each in one account),
+`sessions`; `deps.get_account()` reads the session instead of returning
+account 1; the write token is retired - where this plan says "write token",
+read "signed in with a password". `POST /auth/check` became `/auth/me`,
+`/auth/login`, `/auth/logout` and `/auth/password`. Not built: several users
+managed in the dashboard, roles, membership of more than one account.
 
 ### 11.5 Pseudonymised client MACs in alerts (follow-up of live upload D3; assessed, not built)
 

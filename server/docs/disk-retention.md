@@ -28,7 +28,7 @@ Keeping >= 1 GB free (vacuum, temp files, image builds) leaves ~8.8 GB.
 | plus the other container, if it keeps growing as since 10-24 (~2.5 GB in 23 days, not measured directly) | ~150-170 MB | **~mid-January 2027** |
 
 The notifier (`api/app/notify.py`, since 2026-11-16) mails when the box has
-less than `NOTIFY_DISK_MIN_GB` (2 GB) free.
+less than the limit of Settings > Notifications (2 GB) free.
 
 ## 3. Options
 

@@ -287,7 +287,7 @@ phase 1, additive), **9** = everything else below (phase 2).
 
 ## 7. API (proposed)
 
-Read endpoints are public until login; every write needs the write token
+Every endpoint needs a session, every write one opened with a password
 (section 8). All period endpoints take `sensor` and `range` and return buckets
 with explicit `start`, `end`, coverage per sensor and `null` for no data.
 The endpoints live under **`/api/v2/`**; the first dashboard's were removed
@@ -315,14 +315,17 @@ response shapes in `PLAN.md` section 7.
   carries the current bucket (hour / 6-hour window / day), the account's
   write version and the newest event change.
 
-## 8. Write token (until login)
+## 8. Sign-in
 
-`WRITE_TOKEN` in the gitignored `.env`. Mutating requests send
-`Authorization: Bearer <token>`; constant-time comparison; 401 without it.
-The UI's "Unlock" stores the token in `sessionStorage` only and flips the
-badge to `Write unlocked`. Login (accounts, users, sessions) is a later phase;
-build reads so that the account comes from one place (today: the single
-account) and login can replace it.
+Since schema 23 (2026-12-24) the dashboard needs a sign-in; it replaced the
+`WRITE_TOKEN` of `.env`. `users` (scrypt password hashes) belong to an account,
+`sessions` hold the SHA-256 of the token in an HttpOnly, SameSite=Strict
+cookie, 14 days. The api takes the account from the session
+(`deps.get_session()`, `get_account()`), 401 without one. A write also needs
+the request's Origin to be this site. Until `AUTO_LOGIN_USER`
+(`api/app/v2/auth.py`) is removed, a visitor without a session reads that
+user's account; changes, the label exports and the e-mail addresses need the
+password. The password is changed in Settings > Account.
 
 ## 9. Known data gap: client and utilization history
 

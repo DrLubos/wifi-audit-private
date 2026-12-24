@@ -31,7 +31,7 @@ Contents: 1 Summary · 2 What a configuration is · 3 Delivery (pull) ·
 ## 1. Summary
 
 ```
-Settings -> Sensors (WRITE_TOKEN, audit_log)          server                      Pi
+Settings -> Sensors (signed in, audit_log)            server                      Pi
   sensor_config vN (desired) ─────────────────> heartbeat / batch response ──> uploader (pi, no root)
                                                   "config": {version, sha256,      writes desired.json
                                                    desired}  only when the          (its state dir)
@@ -283,7 +283,7 @@ is an inline message only (nothing changed on the sensor).
 ## 7. Authorization
 
 - Only the existing write path creates a desired configuration: `POST`
-  Settings -> Sensors with the `WRITE_TOKEN`, in `deps.write_tx()` (an
+  Settings -> Sensors by a signed-in user, in `deps.write_tx()` (an
   `audit_log` row `sensor.config` with old and new, `write_version + 1`).
   No new write endpoint; "retry" is the same write with `retry: true`.
 - The ingest token can only *report* (its own sensor's `config_state`); it
