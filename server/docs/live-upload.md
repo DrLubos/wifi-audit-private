@@ -1138,3 +1138,17 @@ longer read. The images of before are kept as `wifi-audit-api:schema22` and
 met a full pool (503, one ingest batch refused and sent again by the sensor):
 the box waited for its disk (64 % iowait 20:40-20:50 at the usual throughput,
 a rollup round of 376 s) - Postgres did not restart, the disk was not full.
+
+**2026-12-24, detector limits from the account (commit 6afe53d, no
+migration):** `deauth-flood` and `evil-twin` take their five limits from
+`account_settings` (`detection/README.md`, "Limits: the account's settings").
+The box's settings were the built-in defaults (3 / 600 / 6 / 8 / 0), so the
+results do not change with this rollout. api swapped 23:15:35 UTC, frontend
+after it, refresher 23:22:02 between two rounds; the sensor's uploads went on
+(200). `--dry-run` of both detectors over the last 48 h: the `limits:` line
+names `account` for every limit. Smoke test: 2 failures in the first run, 0 in
+the second; the api log shows two repeated requests answered 200 instead of
+304 (23:23:09, 23:23:22) around the end of a rollup round (23:23:18), and no
+5xx. The images of before are kept as `wifi-audit-api:pre-6afe53d` and
+`wifi-audit-frontend:pre-6afe53d`; `detection/` is mounted, so a way back also
+needs the old `detection/` files.
